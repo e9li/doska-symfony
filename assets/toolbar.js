@@ -525,6 +525,16 @@ function depthSize(rect) {
     return Math.round(rect.width) + " × " + Math.round(rect.height);
 }
 
+function depthFile(source) {
+    if (!source || typeof source.file !== "string" || source.file === "") {
+        return "";
+    }
+    const file = source.file.replace(/\\/g, "/");
+    const name = file.split("/").pop() || file;
+    const line = Number.isFinite(source.line) && source.line > 0 ? Math.trunc(source.line) : 1;
+    return name + ":" + line;
+}
+
 function depthTargets(x, y) {
     const list = typeof document.elementsFromPoint === "function" ? document.elementsFromPoint(x, y) : [];
     const seen = new Set();
@@ -585,6 +595,14 @@ function ensureOverlayStyle() {
   white-space: nowrap;
 }
 #doska-depth [data-depth-size] { color: #a1a1aa; flex: none; }
+#doska-depth [data-depth-file] {
+  color: #a1a1aa;
+  flex: none;
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 #doska-depth [data-depth-open], #doska-open {
   flex: none;
   border: 0;
@@ -1972,6 +1990,14 @@ class DoskaToolbar extends HTMLElement {
             size.textContent = depthSize(el.getBoundingClientRect());
             row.append(label, size);
             const source = resolveSource(el);
+            const fileLabel = depthFile(source);
+            if (fileLabel) {
+                const file = document.createElement("span");
+                file.dataset.depthFile = "1";
+                file.textContent = fileLabel;
+                file.title = source.file;
+                row.append(file);
+            }
             if (editorUrl(this.config, source.file, source.line)) {
                 const open = document.createElement("button");
                 open.type = "button";
