@@ -473,7 +473,131 @@ function resolveDock(config) {
 }
 
 function isSkipped(el) {
-    return Boolean(el.closest("#doska-toolbar, #doska-highlight, #doska-badge, ux-inspector, .sf-toolbar"));
+    return Boolean(el.closest("#doska-toolbar, #doska-highlight, #doska-badge, #doska-depth, #doska-open, a[data-doska-editor], ux-inspector, .sf-toolbar"));
+}
+
+const EDITORS = ["cursor", "vscode", "phpstorm"];
+
+function editorUrl(config, file, line) {
+    const editor = config && config.editor;
+    if (!EDITORS.includes(editor) || typeof file !== "string" || file === "") {
+        return null;
+    }
+    const root = String((config && config.root) || "").replace(/\\/g, "/").replace(/\/+$/, "");
+    let absolute = file.replace(/\\/g, "/");
+    if (!absolute.startsWith("/") && root) {
+        absolute = root + "/" + absolute.replace(/^\/+/, "");
+    }
+    const at = Number.isFinite(line) && line > 0 ? Math.trunc(line) : 1;
+    if (editor === "phpstorm") {
+        return "phpstorm://open?file=" + encodeURIComponent(absolute) + "&line=" + at;
+    }
+    if (!absolute.startsWith("/")) {
+        absolute = "/" + absolute;
+    }
+    return editor + "://file" + absolute + ":" + at;
+}
+
+function classText(el) {
+    if (typeof el.className === "string") {
+        return el.className;
+    }
+    if (el.className && typeof el.className.baseVal === "string") {
+        return el.className.baseVal;
+    }
+    return "";
+}
+
+function depthLabel(el) {
+    const tag = String(el.tagName || "").toLowerCase();
+    const classes = classText(el).trim().split(/\s+/).filter(Boolean).slice(0, 4);
+    let text = tag;
+    if (classes.length > 0) {
+        text += "." + classes.join(".");
+    }
+    if (text.length > 42) {
+        return text.slice(0, 41) + "…";
+    }
+    return text;
+}
+
+function depthSize(rect) {
+    return Math.round(rect.width) + " × " + Math.round(rect.height);
+}
+
+function depthTargets(x, y) {
+    const list = typeof document.elementsFromPoint === "function" ? document.elementsFromPoint(x, y) : [];
+    const seen = new Set();
+    const result = [];
+    for (const el of list) {
+        if (!(el instanceof Element) || seen.has(el) || isSkipped(el)) {
+            continue;
+        }
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) {
+            continue;
+        }
+        seen.add(el);
+        result.push(el);
+    }
+    return result;
+}
+
+function ensureOverlayStyle() {
+    if (document.getElementById("doska-overlay-style")) {
+        return;
+    }
+    const style = document.createElement("style");
+    style.id = "doska-overlay-style";
+    style.textContent = `
+#doska-depth, #doska-open { position: fixed; z-index: 2147483647; }
+#doska-depth[hidden], #doska-open[hidden] { display: none !important; }
+#doska-depth {
+  min-width: 260px;
+  max-width: min(420px, calc(100vw - 16px));
+  max-height: min(320px, calc(100vh - 16px));
+  overflow: auto;
+  margin: 0;
+  padding: 4px;
+  background: #1c1c1f;
+  color: #e4e4e7;
+  border: 1px solid #3f3f46;
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+#doska-depth [data-depth-row] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin: 0;
+  padding: 3px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+#doska-depth [data-depth-row][aria-current="true"] { background: #34343a; }
+#doska-depth [data-depth-label] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#doska-depth [data-depth-size] { color: #a1a1aa; flex: none; }
+#doska-depth [data-depth-open], #doska-open {
+  flex: none;
+  border: 0;
+  border-radius: 4px;
+  background: #3f3f46;
+  color: #fff;
+  font: 11px/1 ui-sans-serif, system-ui, sans-serif;
+  padding: 3px 6px;
+  cursor: pointer;
+}
+#doska-open { padding: 1px 6px; font: 12px/16px ui-sans-serif, system-ui, sans-serif; }
+`;
+    document.documentElement.append(style);
 }
 
 function isVisible(el) {
@@ -785,8 +909,16 @@ class DoskaToolbar extends HTMLElement {
         this.sending = false;
         this.onMove = null;
         this.onClick = null;
+        this.onPointerDown = null;
+        this.onContextMenu = null;
         this.onKey = null;
         this.onReflow = null;
+        this.depthOpen = false;
+        this.depthItems = [];
+        this.depthIndex = 0;
+        this.suppressClick = false;
+        this.hoverEl = null;
+        this.openFile = null;
     }
 
     connectedCallback() {
@@ -833,10 +965,15 @@ class DoskaToolbar extends HTMLElement {
     disconnectedCallback() {
         this.stopNotesPoll();
         this.detachPageListeners();
+        this.closeDepth();
         this.highlight?.remove();
         this.badge?.remove();
+        this.openButton?.remove();
+        this.depth?.remove();
         this.highlight = null;
         this.badge = null;
+        this.openButton = null;
+        this.depth = null;
     }
 
     bind(shadow) {
@@ -861,13 +998,20 @@ class DoskaToolbar extends HTMLElement {
         this.detachPageListeners();
         this.onMove = (event) => this.hover(event);
         this.onClick = (event) => this.pick(event);
+        this.onPointerDown = (event) => this.pointerDown(event);
+        this.onContextMenu = (event) => this.depthMenu(event);
         this.onKey = (event) => this.key(event);
         this.onReflow = () => {
             this.reflowPin();
             this.limitPanel(this.shadowRoot?.querySelector(".panel.open"));
+            if (this.depthOpen) {
+                this.focusDepth(this.depthIndex);
+            }
         };
         document.addEventListener("mousemove", this.onMove, true);
         document.addEventListener("click", this.onClick, true);
+        document.addEventListener("pointerdown", this.onPointerDown, true);
+        document.addEventListener("contextmenu", this.onContextMenu, true);
         document.addEventListener("keydown", this.onKey, true);
         document.addEventListener("keyup", this.onKey, true);
         window.addEventListener("scroll", this.onReflow, true);
@@ -880,11 +1024,16 @@ class DoskaToolbar extends HTMLElement {
         }
         document.removeEventListener("mousemove", this.onMove, true);
         document.removeEventListener("click", this.onClick, true);
+        document.removeEventListener("pointerdown", this.onPointerDown, true);
+        document.removeEventListener("contextmenu", this.onContextMenu, true);
         document.removeEventListener("keydown", this.onKey, true);
         document.removeEventListener("keyup", this.onKey, true);
         window.removeEventListener("scroll", this.onReflow, true);
         window.removeEventListener("resize", this.onReflow);
         this.onMove = null;
+        this.onClick = null;
+        this.onPointerDown = null;
+        this.onContextMenu = null;
     }
 
     attachOverlays() {
@@ -915,7 +1064,26 @@ class DoskaToolbar extends HTMLElement {
             overflow: "hidden",
             textOverflow: "ellipsis",
         });
-        document.documentElement.append(this.highlight, this.badge);
+        this.openButton = document.createElement("button");
+        this.depth = document.createElement("div");
+        this.openButton.id = "doska-open";
+        this.openButton.type = "button";
+        this.openButton.hidden = true;
+        this.openButton.textContent = "Open";
+        this.openButton.setAttribute("aria-label", "Open in editor");
+        this.openButton.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (this.openFile) {
+                this.openEditorAt(this.openFile.file, this.openFile.line);
+            }
+        });
+        this.depth.id = "doska-depth";
+        this.depth.hidden = true;
+        this.depth.setAttribute("role", "menu");
+        this.depth.setAttribute("aria-label", "Elements at the pointer");
+        ensureOverlayStyle();
+        document.documentElement.append(this.highlight, this.badge, this.openButton, this.depth);
     }
 
     markup() {
@@ -1511,6 +1679,7 @@ class DoskaToolbar extends HTMLElement {
         this.inspecting = tool === "inspect";
         this.pinnedIssue = null;
         if (!this.inspecting) {
+            this.closeDepth();
             this.hideOverlay();
         }
         document.documentElement.style.cursor = this.inspecting ? "crosshair" : "";
@@ -1626,6 +1795,28 @@ class DoskaToolbar extends HTMLElement {
 
     key(event) {
         this.meta = event.metaKey || event.ctrlKey;
+        if (this.depthOpen && event.type === "keydown") {
+            if (event.key === "Escape") {
+                event.preventDefault();
+                this.closeDepth();
+                return;
+            }
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                const count = this.depthItems.length;
+                if (count === 0) {
+                    return;
+                }
+                const delta = event.key === "ArrowDown" ? 1 : -1;
+                this.focusDepth((this.depthIndex + delta + count) % count);
+                return;
+            }
+            if (event.key === "Enter") {
+                event.preventDefault();
+                this.chooseDepth(this.depthIndex);
+                return;
+            }
+        }
         if (event.type === "keydown" && event.key === "Escape" && this.tool) {
             event.preventDefault();
             if (this.tool === "notes" && this.noteId) {
@@ -1637,6 +1828,10 @@ class DoskaToolbar extends HTMLElement {
                 return;
             }
             this.setTool(null);
+            return;
+        }
+        if (this.hoverEl && this.hoverEl.isConnected && this.inspecting && !this.depthOpen) {
+            this.paintTarget(this.hoverEl, this.meta);
         }
     }
 
@@ -1644,11 +1839,14 @@ class DoskaToolbar extends HTMLElement {
         if (!(target instanceof Element)) {
             return true;
         }
-        return Boolean(target.closest("#doska-toolbar, ux-inspector, .sf-toolbar, #doska-highlight, #doska-badge"));
+        return isSkipped(target);
     }
 
     hover(event) {
-        if (!this.inspecting) {
+        if (!this.inspecting || this.depthOpen) {
+            return;
+        }
+        if (this.openButton && event.target instanceof Element && this.openButton.contains(event.target)) {
             return;
         }
         if (this.ignored(event.target)) {
@@ -1659,6 +1857,11 @@ class DoskaToolbar extends HTMLElement {
         if (!el) {
             return;
         }
+        this.hoverEl = el;
+        this.paintTarget(el, this.meta);
+    }
+
+    paintTarget(el, sourceTone) {
         const rect = el.getBoundingClientRect();
         Object.assign(this.highlight.style, {
             display: "block",
@@ -1666,37 +1869,238 @@ class DoskaToolbar extends HTMLElement {
             top: rect.top + "px",
             width: rect.width + "px",
             height: rect.height + "px",
-            border: "1px dashed " + (this.meta ? "#7c3aed" : "#2563eb"),
-            background: this.meta ? "rgba(124, 58, 237, 0.12)" : "rgba(37, 99, 235, 0.12)",
+            border: "1px dashed " + (sourceTone ? "#7c3aed" : "#2563eb"),
+            background: sourceTone ? "rgba(124, 58, 237, 0.12)" : "rgba(37, 99, 235, 0.12)",
         });
         const source = resolveSource(el);
-        const label = this.meta ? (componentLabel(source.stack) || el.tagName.toLowerCase()) : el.tagName.toLowerCase();
+        const label = sourceTone ? (componentLabel(source.stack) || el.tagName.toLowerCase()) : el.tagName.toLowerCase();
         this.badge.textContent = label;
+        this.badge.title = source.file ? source.file + ":" + source.line : "";
         this.badge.style.display = "block";
-        this.badge.style.background = this.meta ? "#7c3aed" : "#2563eb";
+        this.badge.style.background = sourceTone ? "#7c3aed" : "#2563eb";
         const top = Math.max(0, rect.top - 18);
         this.badge.style.left = Math.min(rect.right - 8, window.innerWidth - 40) + "px";
         this.badge.style.top = top + "px";
         this.badge.style.transform = "translateX(-100%)";
+        this.syncOpen(source);
+    }
+
+    syncOpen(source) {
+        const url = this.depthOpen ? null : editorUrl(this.config, source.file, source.line);
+        if (!this.openButton || !url) {
+            this.openFile = null;
+            if (this.openButton) {
+                this.openButton.hidden = true;
+            }
+            return;
+        }
+        this.openFile = { file: source.file, line: source.line };
+        this.openButton.hidden = false;
+        const badgeRect = this.badge.getBoundingClientRect();
+        const width = this.openButton.offsetWidth || 48;
+        let left = badgeRect.left - width - 4;
+        if (left < 4) {
+            left = Math.min(badgeRect.right + 4, window.innerWidth - width - 4);
+        }
+        this.openButton.style.left = left + "px";
+        this.openButton.style.top = badgeRect.top + "px";
     }
 
     hideOverlay() {
+        this.hoverEl = null;
+        this.openFile = null;
         if (this.highlight) {
             this.highlight.style.display = "none";
         }
         if (this.badge) {
             this.badge.style.display = "none";
         }
+        if (this.openButton) {
+            this.openButton.hidden = true;
+        }
+    }
+
+    pointerDown(event) {
+        if (!this.depthOpen || event.button !== 0) {
+            return;
+        }
+        const target = event.target;
+        if (!(target instanceof Element)) {
+            return;
+        }
+        if (this.depth.contains(target) || target === this.openButton || this.contains(target)) {
+            return;
+        }
+        this.closeDepth();
+        this.suppressClick = true;
+    }
+
+    depthMenu(event) {
+        if (event.target instanceof Element && isSkipped(event.target)) {
+            if (this.depth?.contains(event.target) || this.openButton?.contains(event.target)) {
+                event.preventDefault();
+            }
+            return;
+        }
+        if (!this.inspecting || this.ignored(event.target)) {
+            return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        const elements = depthTargets(event.clientX, event.clientY);
+        if (elements.length === 0) {
+            this.closeDepth();
+            return;
+        }
+        this.openDepth(elements, event.clientX, event.clientY);
+    }
+
+    openDepth(elements, x, y) {
+        this.depthOpen = true;
+        this.depthItems = elements;
+        this.depthIndex = 0;
+        this.depth.replaceChildren();
+        elements.forEach((el, index) => {
+            const row = document.createElement("div");
+            row.dataset.depthRow = "1";
+            row.setAttribute("role", "menuitem");
+            const label = document.createElement("span");
+            label.dataset.depthLabel = "1";
+            label.textContent = depthLabel(el);
+            const size = document.createElement("span");
+            size.dataset.depthSize = "1";
+            size.textContent = depthSize(el.getBoundingClientRect());
+            row.append(label, size);
+            const source = resolveSource(el);
+            if (editorUrl(this.config, source.file, source.line)) {
+                const open = document.createElement("button");
+                open.type = "button";
+                open.dataset.depthOpen = "1";
+                open.textContent = "Open";
+                open.setAttribute("aria-label", "Open in editor");
+                open.addEventListener("click", (click) => {
+                    click.preventDefault();
+                    click.stopPropagation();
+                    this.openEditorAt(source.file, source.line);
+                });
+                row.append(open);
+            }
+            row.addEventListener("mouseenter", () => this.focusDepth(index));
+            row.addEventListener("click", (click) => {
+                if (click.target instanceof Element && click.target.closest("[data-depth-open]")) {
+                    return;
+                }
+                click.preventDefault();
+                click.stopPropagation();
+                this.chooseDepth(index);
+            });
+            this.depth.append(row);
+        });
+        this.depth.hidden = false;
+        this.positionDepth(x, y);
+        this.focusDepth(0);
+    }
+
+    positionDepth(x, y) {
+        this.depth.style.left = "0px";
+        this.depth.style.top = "0px";
+        const box = this.depth.getBoundingClientRect();
+        let left = x + 12;
+        let top = y + 12;
+        if (left + box.width > window.innerWidth - 8) {
+            left = Math.max(8, window.innerWidth - box.width - 8);
+        }
+        if (top + box.height > window.innerHeight - 8) {
+            top = Math.max(8, window.innerHeight - box.height - 8);
+        }
+        this.depth.style.left = left + "px";
+        this.depth.style.top = top + "px";
+    }
+
+    focusDepth(index) {
+        const el = this.depthItems[index];
+        if (!el || !el.isConnected) {
+            return;
+        }
+        this.depthIndex = index;
+        const rows = this.depth.querySelectorAll("[data-depth-row]");
+        rows.forEach((row, rowIndex) => {
+            row.setAttribute("aria-current", rowIndex === index ? "true" : "false");
+        });
+        const row = rows[index];
+        if (row) {
+            const top = row.offsetTop;
+            const bottom = top + row.offsetHeight;
+            if (top < this.depth.scrollTop) {
+                this.depth.scrollTop = top;
+            } else if (bottom > this.depth.scrollTop + this.depth.clientHeight) {
+                this.depth.scrollTop = bottom - this.depth.clientHeight;
+            }
+        }
+        this.hoverEl = el;
+        this.paintTarget(el, true);
+    }
+
+    chooseDepth(index) {
+        const el = this.depthItems[index];
+        if (!el) {
+            return;
+        }
+        this.addChip(elementInfo(el));
+        this.closeDepth();
+    }
+
+    closeDepth() {
+        this.depthOpen = false;
+        this.depthItems = [];
+        this.depthIndex = 0;
+        if (this.depth) {
+            this.depth.hidden = true;
+            this.depth.replaceChildren();
+        }
+    }
+
+    openEditorFor(el) {
+        const source = resolveSource(el);
+        return this.openEditorAt(source.file, source.line);
+    }
+
+    openEditorAt(file, line) {
+        const url = editorUrl(this.config, file, line);
+        if (!url) {
+            return false;
+        }
+        const link = document.createElement("a");
+        link.href = url;
+        link.dataset.doskaEditor = "1";
+        link.style.display = "none";
+        this.suppressClick = true;
+        (document.body || document.documentElement).append(link);
+        link.click();
+        link.remove();
+        return true;
     }
 
     pick(event) {
+        if (this.suppressClick) {
+            this.suppressClick = false;
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+        }
         if (!this.inspecting || this.ignored(event.target)) {
+            return;
+        }
+        if (this.depthOpen && this.depth && event.target instanceof Element && this.depth.contains(event.target)) {
             return;
         }
         event.preventDefault();
         event.stopPropagation();
         const el = event.target instanceof Element ? event.target : event.target.parentElement;
         if (!el) {
+            return;
+        }
+        if ((event.metaKey || event.ctrlKey) && this.openEditorFor(el)) {
             return;
         }
         this.addChip(elementInfo(el));

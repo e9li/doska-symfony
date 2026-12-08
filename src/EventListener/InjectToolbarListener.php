@@ -34,6 +34,7 @@ final class InjectToolbarListener
         private readonly array $excludePaths,
         private readonly array $position,
         private readonly string $dock = 'bottom',
+        private readonly string $editor = 'none',
     ) {
     }
 
@@ -169,6 +170,7 @@ final class InjectToolbarListener
             'route' => $location['route'] ?? null,
             'root' => $this->projectDir,
             'dock' => $this->dock,
+            'editor' => $this->editor,
             'position' => $this->position,
             'notes' => $notesUrl,
         ];

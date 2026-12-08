@@ -50,6 +50,11 @@ final class DoskaBundle extends AbstractBundle
                     ->defaultValue('bottom')
                     ->info('Edge the toolbar sits on. The settings panel in the toolbar can change this for the current browser.')
                 ->end()
+                ->enumNode('editor')
+                    ->values(['none', 'cursor', 'vscode', 'phpstorm'])
+                    ->defaultValue('none')
+                    ->info('Editor opened by Command-click and the Open control. none leaves the file in the prompt only.')
+                ->end()
                 ->arrayNode('position')
                     ->addDefaultsIfNotSet()
                     ->children()
@@ -82,6 +87,7 @@ final class DoskaBundle extends AbstractBundle
                 ->arg('$excludePaths', $config['exclude_paths'])
                 ->arg('$position', $config['position'])
                 ->arg('$dock', $config['dock'])
+                ->arg('$editor', $config['editor'])
                 ->tag('kernel.event_listener', [
                     'event' => 'kernel.response',
                     'method' => 'onKernelResponse',
