@@ -367,7 +367,7 @@ function readConfig(host) {
 }
 
 const DOCKS = ["top", "right", "bottom", "left"];
-const PANEL_FOR_TOOL = { inspect: "composer", a11y: "a11y", notes: "notes", settings: "settings" };
+const PANEL_FOR_TOOL = { inspect: "composer", a11y: "a11y", notes: "notes", settings: "settings", help: "help" };
 const NOTE_STATUSES = ["pending", "acknowledged", "resolved", "dismissed"];
 const NOTE_LABELS = {
     pending: "Pending",
@@ -898,6 +898,7 @@ const ICON_GRIP = '<svg viewBox="0 0 12 18" width="12" height="18" aria-hidden="
 const ICON_COPY = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M12.5 3.5v5.2a2 2 0 0 1-2 2H4.5"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M6.6 8.2 4.2 10.7l2.4 2.6"/></svg>';
 const ICON_DEV = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="currentColor"><path d="M24 12L18.3431 17.6569L16.9289 16.2426L21.1716 12L16.9289 7.75736L18.3431 6.34315L24 12ZM2.82843 12L7.07107 16.2426L5.65685 17.6569L0 12L5.65685 6.34315L7.07107 7.75736L2.82843 12ZM9.78845 21H7.66009L14.2116 3H16.3399L9.78845 21Z"></path></svg>';
 const ICON_CONTENT = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="currentColor"><path d="M8 8V16H16V8H8ZM6 6H18V18H6V6ZM6 2H8V5H6V2ZM6 19H8V22H6V19ZM2 6H5V8H2V6ZM2 16H5V18H2V16ZM19 6H22V8H19V6ZM19 16H22V18H19V16ZM16 2H18V5H16V2ZM16 19H18V22H16V19Z"></path></svg>';
+const ICON_HELP = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="currentColor"><path d="M12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12C22 17.5228 17.5228 22 12 22ZM11 15V17H13V15H11ZM13 13.3551C14.4457 12.9248 15.5 11.5855 15.5 10C15.5 7.79086 13.7091 6 11.5 6C9.83815 6 8.41914 7.03342 7.87497 8.49926L9.73809 9.17157C10.0103 8.43863 10.6972 8 11.5 8C12.6046 8 13.5 8.89543 13.5 10C13.5 10.9677 12.8212 11.7785 11.913 11.9642L11.5 12.042V14H13V13.3551Z"></path></svg>';
 
 class DoskaToolbar extends HTMLElement {
     constructor() {
@@ -919,6 +920,9 @@ class DoskaToolbar extends HTMLElement {
         this.noteId = null;
         this.noteDeleteConfirm = false;
         this.noteDeleting = false;
+        this.noteSelect = false;
+        this.noteSelected = [];
+        this.noteListConfirm = null;
         this.notesTimer = null;
         this.notesRequest = 0;
         this.notesJson = "";
@@ -1206,6 +1210,7 @@ class DoskaToolbar extends HTMLElement {
   .panel[data-panel="a11y"] { width: 420px; }
   .panel[data-panel="notes"] { width: 360px; }
   .panel[data-panel="settings"] { width: 260px; }
+  .panel[data-panel="help"] { width: 300px; }
   .wrap { position: relative; min-height: 0; overflow: auto; padding: 14px 16px 6px; }
   .editor { min-height: 52px; outline: none; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
   .placeholder {
@@ -1370,7 +1375,8 @@ class DoskaToolbar extends HTMLElement {
   .note-reply span { display: block; margin-top: 4px; color: #a1a1aa; font-size: 12px; }
   .note-card, .note-loc, .note-reply, .note-comment { overflow-wrap: anywhere; min-width: 0; }
   .note-comment { margin: 0; white-space: pre-wrap; }
-  .note-actions { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+  .note-actions { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
+  .note-cancel[aria-pressed="true"] { color: #fff; background: #2a2a30; border-radius: 6px; }
   .note-delete, .note-cancel { cursor: pointer; padding: 6px 8px; }
   .note-delete { color: #fca5a5; }
   .note-delete:hover { color: #fecaca; }
@@ -1378,6 +1384,11 @@ class DoskaToolbar extends HTMLElement {
   .note-cancel { color: #e4e4e7; }
   .note-cancel:hover { color: #fff; }
   .note-confirm { color: #a1a1aa; font-size: 12px; }
+  .note-row { display: flex; align-items: center; gap: 6px; }
+  .note-row .note-card { flex: 1; }
+  .note-check { flex: none; width: 16px; height: 16px; accent-color: #3b82f6; }
+  .help { display: flex; flex-direction: column; gap: 8px; padding: 8px 14px 14px; color: #d4d4d8; font-size: 13px; line-height: 1.4; }
+  .help p { margin: 0; }
 </style>
 <div class="panel" data-panel="composer">
   <div class="wrap">
@@ -1427,6 +1438,19 @@ class DoskaToolbar extends HTMLElement {
     <button type="button" class="grip" data-grip aria-label="Drag position panel">${ICON_GRIP}</button>
   </div>
 </div>
+<div class="panel" data-panel="help">
+  <div class="head"><span class="title">Help</span></div>
+  <div class="help">
+    <p>Click Inspect, then an element. Write the change and Add or Copy.</p>
+    <p>Right-click lists the elements under the pointer. Arrow keys move, and Enter adds one.</p>
+    <p>Command-click or Ctrl-click opens the file. Open does the same.</p>
+    <p>Notes stores what you add. Select marks notes, then Delete removes them. Delete all removes every note.</p>
+    <p>Escape closes the open panel.</p>
+  </div>
+  <div class="footer">
+    <button type="button" class="grip" data-grip aria-label="Drag help panel">${ICON_GRIP}</button>
+  </div>
+</div>
 <div class="bar">
   <span class="mark" title="Doska">${MARK}</span>
   <button type="button" class="tool" data-tool="inspect" data-tip="Inspect" aria-pressed="false" aria-label="Inspect">${ICON_INSPECT}</button>
@@ -1434,6 +1458,7 @@ class DoskaToolbar extends HTMLElement {
   <button type="button" class="tool" data-tool="notes" data-tip="Notes" aria-pressed="false" aria-label="Notes">${ICON_NOTES}</button>
   <button type="button" class="tool" data-mode-toggle hidden data-tip="Dev" aria-label="Dev">${ICON_DEV}</button>
   <button type="button" class="tool" data-tool="settings" data-tip="Position" aria-pressed="false" aria-label="Position">${ICON_GEAR}</button>
+  <button type="button" class="tool" data-tool="help" data-tip="Help" aria-pressed="false" aria-label="Help">${ICON_HELP}</button>
 </div>`;
     }
 
@@ -1702,7 +1727,7 @@ class DoskaToolbar extends HTMLElement {
         }
         document.documentElement.style.cursor = this.inspecting ? "crosshair" : "";
         this.style.cursor = this.inspecting ? "default" : "";
-        for (const name of ["inspect", "a11y", "notes", "settings"]) {
+        for (const name of ["inspect", "a11y", "notes", "settings", "help"]) {
             this.shadowRoot.querySelector('[data-tool="' + name + '"]').setAttribute("aria-pressed", tool === name ? "true" : "false");
         }
         if (tool === "a11y") {
@@ -1712,6 +1737,10 @@ class DoskaToolbar extends HTMLElement {
             this.startNotesPoll();
         } else {
             this.stopNotesPoll();
+            this.noteSelect = false;
+            this.noteSelected = [];
+            this.noteListConfirm = null;
+            this.noteDeleteConfirm = false;
         }
         this.showPanel(tool ? PANEL_FOR_TOOL[tool] : null);
         if (tool === "inspect") {
@@ -1722,6 +1751,11 @@ class DoskaToolbar extends HTMLElement {
     onShadowClick(event) {
         const raw = event.target instanceof Element ? event.target : event.target.parentElement;
         if (!raw) {
+            return;
+        }
+        const check = raw.closest("input[data-note-check]");
+        if (check) {
+            this.setNoteSelected(check.dataset.noteCheck, check.checked);
             return;
         }
         const button = raw.closest("button");
@@ -1752,10 +1786,42 @@ class DoskaToolbar extends HTMLElement {
         } else if (button.hasAttribute("data-note-delete")) {
             this.noteDeleteConfirm = true;
             this.renderNotes();
+        } else if (button.hasAttribute("data-note-list-confirm")) {
+            this.confirmListDelete();
+        } else if (button.hasAttribute("data-note-list-cancel")) {
+            this.noteListConfirm = null;
+            this.renderNotes();
+        } else if (button.hasAttribute("data-note-select")) {
+            this.noteSelect = !this.noteSelect;
+            this.noteListConfirm = null;
+            if (!this.noteSelect) {
+                this.noteSelected = [];
+            }
+            this.renderNotes();
+        } else if (button.hasAttribute("data-note-select-all")) {
+            this.toggleSelectVisible();
+        } else if (button.hasAttribute("data-note-delete-all")) {
+            this.noteListConfirm = "all";
+            this.renderNotes();
+        } else if (button.hasAttribute("data-note-delete-selected")) {
+            if (this.noteSelected.length > 0) {
+                this.noteListConfirm = "selected";
+                this.renderNotes();
+            }
         } else if (button.dataset.noteFilter) {
             this.toggleNoteFilter(button.dataset.noteFilter);
         } else if (button.dataset.noteId) {
-            this.chooseNote(button.dataset.noteId);
+            if (this.noteSelect) {
+                const id = button.dataset.noteId;
+                const on = !this.noteSelected.includes(id);
+                this.setNoteSelected(id, on);
+                const box = this.shadowRoot.querySelector('input[data-note-check="' + id + '"]');
+                if (box) {
+                    box.checked = on;
+                }
+            } else {
+                this.chooseNote(button.dataset.noteId);
+            }
         } else if (button.dataset.noteBack) {
             this.noteId = null;
             this.noteDeleteConfirm = false;
@@ -1837,11 +1903,23 @@ class DoskaToolbar extends HTMLElement {
         }
         if (event.type === "keydown" && event.key === "Escape" && this.tool) {
             event.preventDefault();
+            if (this.tool === "notes" && (this.noteListConfirm || this.noteDeleteConfirm)) {
+                this.noteListConfirm = null;
+                this.noteDeleteConfirm = false;
+                this.renderNotes();
+                return;
+            }
             if (this.tool === "notes" && this.noteId) {
                 this.noteId = null;
                 this.noteDeleteConfirm = false;
                 this.pinnedIssue = null;
                 this.hideOverlay();
+                this.renderNotes();
+                return;
+            }
+            if (this.tool === "notes" && this.noteSelect) {
+                this.noteSelect = false;
+                this.noteSelected = [];
                 this.renderNotes();
                 return;
             }
@@ -2434,6 +2512,13 @@ class DoskaToolbar extends HTMLElement {
         if (!filters || !list) {
             return;
         }
+        const ids = new Set(this.notes.map((note) => note.id));
+        this.noteSelected = this.noteSelected.filter((id) => ids.has(id));
+        if (this.notes.length === 0) {
+            this.noteSelect = false;
+            this.noteListConfirm = null;
+        }
+        const scroll = list.scrollTop;
         if (this.noteId) {
             this.renderNoteDetail(filters, list);
             this.paintNoteActions();
@@ -2475,6 +2560,7 @@ class DoskaToolbar extends HTMLElement {
                 list.append(this.noteCard(note));
             }
         }
+        list.scrollTop = scroll;
         this.paintNoteActions();
         this.reanchorNotes();
     }
@@ -2517,7 +2603,19 @@ class DoskaToolbar extends HTMLElement {
             foot.textContent = replies > 0 ? (path ? path + " · " + replyText : replyText) : path;
             button.append(foot);
         }
-        return button;
+        if (!this.noteSelect) {
+            return button;
+        }
+        const row = document.createElement("div");
+        row.className = "note-row";
+        const check = document.createElement("input");
+        check.type = "checkbox";
+        check.className = "note-check";
+        check.dataset.noteCheck = note.id;
+        check.checked = this.noteSelected.includes(note.id);
+        check.setAttribute("aria-label", "Select note");
+        row.append(check, button);
+        return row;
     }
 
     renderNoteDetail(filters, list) {
@@ -2625,6 +2723,7 @@ class DoskaToolbar extends HTMLElement {
         }
         actions.replaceChildren();
         if (!this.noteId) {
+            this.paintListActions(actions);
             return;
         }
         if (this.noteDeleteConfirm) {
@@ -2653,43 +2752,177 @@ class DoskaToolbar extends HTMLElement {
         actions.append(button);
     }
 
-    async deleteNote() {
-        if (!this.noteId || this.noteDeleting) {
+    paintListActions(actions) {
+        if (this.notesError || this.notes.length === 0) {
             return;
         }
-        const id = this.noteId;
+        if (this.noteListConfirm === "all") {
+            const count = this.notes.length;
+            this.confirmActions(actions, count === 1 ? "Delete this note?" : "Delete all " + count + " notes?");
+            return;
+        }
+        if (this.noteListConfirm === "selected") {
+            const count = this.noteSelected.length;
+            if (count === 0) {
+                this.noteListConfirm = null;
+            } else {
+                this.confirmActions(actions, "Delete " + count + (count === 1 ? " note?" : " notes?"));
+                return;
+            }
+        }
+        const select = document.createElement("button");
+        select.type = "button";
+        select.className = "note-cancel";
+        select.setAttribute("data-note-select", "");
+        select.setAttribute("aria-pressed", this.noteSelect ? "true" : "false");
+        select.textContent = "Select";
+        actions.append(select);
+        if (this.noteSelect) {
+            const visible = this.visibleNotes().map((note) => note.id);
+            const allOn = visible.length > 0 && visible.every((id) => this.noteSelected.includes(id));
+            const all = document.createElement("button");
+            all.type = "button";
+            all.className = "note-cancel";
+            all.setAttribute("data-note-select-all", "");
+            all.setAttribute("aria-pressed", allOn ? "true" : "false");
+            all.textContent = "All";
+            all.setAttribute("aria-label", "Select all visible notes");
+            const remove = document.createElement("button");
+            remove.type = "button";
+            remove.className = "note-delete";
+            remove.setAttribute("data-note-delete-selected", "");
+            remove.textContent = "Delete";
+            remove.disabled = this.noteSelected.length === 0;
+            actions.append(all, remove);
+            return;
+        }
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "note-delete";
+        remove.setAttribute("data-note-delete-all", "");
+        remove.textContent = "Delete all";
+        actions.append(remove);
+    }
+
+    confirmActions(actions, text) {
+        const ask = document.createElement("span");
+        ask.className = "note-confirm";
+        ask.textContent = text;
+        const yes = document.createElement("button");
+        yes.type = "button";
+        yes.className = "note-delete";
+        yes.setAttribute("data-note-list-confirm", "");
+        yes.textContent = this.noteDeleting ? "Deleting" : "Delete";
+        yes.disabled = this.noteDeleting;
+        const no = document.createElement("button");
+        no.type = "button";
+        no.className = "note-cancel";
+        no.setAttribute("data-note-list-cancel", "");
+        no.textContent = "Cancel";
+        no.disabled = this.noteDeleting;
+        actions.append(ask, yes, no);
+    }
+
+    visibleNotes() {
+        const active = this.noteFilter;
+        return [...this.notes].reverse().filter((note) => active.length === 0 || active.includes(note.status));
+    }
+
+    setNoteSelected(id, on) {
+        if (!id) {
+            return;
+        }
+        const has = this.noteSelected.includes(id);
+        if (on && !has) {
+            this.noteSelected.push(id);
+        } else if (!on && has) {
+            this.noteSelected = this.noteSelected.filter((item) => item !== id);
+        }
+        this.noteListConfirm = null;
+        this.paintNoteActions();
+    }
+
+    toggleSelectVisible() {
+        const visible = this.visibleNotes().map((note) => note.id);
+        const allOn = visible.length > 0 && visible.every((id) => this.noteSelected.includes(id));
+        if (allOn) {
+            this.noteSelected = this.noteSelected.filter((id) => !visible.includes(id));
+        } else {
+            for (const id of visible) {
+                if (!this.noteSelected.includes(id)) {
+                    this.noteSelected.push(id);
+                }
+            }
+        }
+        this.noteListConfirm = null;
+        this.renderNotes();
+    }
+
+    confirmListDelete() {
+        if (this.noteListConfirm === "all") {
+            this.deleteNotes(this.notes.map((note) => note.id));
+            return;
+        }
+        if (this.noteListConfirm === "selected") {
+            this.deleteNotes(this.noteSelected.slice());
+        }
+    }
+
+    async deleteNote() {
+        if (!this.noteId) {
+            return;
+        }
+        await this.deleteNotes([this.noteId]);
+    }
+
+    async deleteNotes(ids) {
+        const pending = [...new Set(ids)].filter((id) => this.notes.some((note) => note.id === id));
+        if (pending.length === 0 || this.noteDeleting) {
+            return;
+        }
         this.noteDeleting = true;
         this.notesRequest += 1;
         this.paintNoteActions();
-        const url = ((this.config && this.config.notes) || "/_doska/notes") + "/" + id;
-        let ok = false;
-        try {
-            const response = await fetch(url, { method: "DELETE", headers: { Accept: "application/json" } });
-            ok = response.ok;
-        } catch {
-            ok = false;
+        const base = (this.config && this.config.notes) || "/_doska/notes";
+        const removed = [];
+        let failed = false;
+        for (const id of pending) {
+            try {
+                const response = await fetch(base + "/" + id, { method: "DELETE", headers: { Accept: "application/json" } });
+                if (!response.ok) {
+                    failed = true;
+                    break;
+                }
+                removed.push(id);
+            } catch {
+                failed = true;
+                break;
+            }
         }
         this.notesRequest += 1;
         this.noteDeleting = false;
-        if (!ok) {
-            this.noteDeleteConfirm = false;
-            this.renderNotes();
+        if (removed.length > 0) {
+            this.notes = this.notes.filter((note) => !removed.includes(note.id));
+            this.noteSelected = this.noteSelected.filter((id) => !removed.includes(id));
+            this.notesJson = (this.notesError ? "error:" : "ok:") + JSON.stringify(this.notes);
+        }
+        if (this.noteId && removed.includes(this.noteId)) {
+            this.noteId = null;
+            this.pinnedIssue = null;
+            this.hideOverlay();
+        }
+        this.noteDeleteConfirm = false;
+        this.noteListConfirm = null;
+        this.renderNotes();
+        if (failed) {
             const actions = this.shadowRoot.querySelector("[data-note-actions]");
-            if (actions && this.noteId === id) {
+            if (actions) {
                 const message = document.createElement("span");
                 message.className = "note-confirm";
                 message.textContent = "Could not delete.";
                 actions.replaceChildren(message);
             }
-            return;
         }
-        this.notes = this.notes.filter((note) => note.id !== id);
-        this.notesJson = (this.notesError ? "error:" : "ok:") + JSON.stringify(this.notes);
-        this.noteId = null;
-        this.noteDeleteConfirm = false;
-        this.pinnedIssue = null;
-        this.hideOverlay();
-        this.renderNotes();
     }
 
     jumpToElement(note, index) {
