@@ -476,7 +476,28 @@ function isSkipped(el) {
     return Boolean(el.closest("#doska-toolbar, #doska-highlight, #doska-badge, #doska-depth, #doska-open, a[data-doska-editor], ux-inspector, .sf-toolbar"));
 }
 
-const EDITORS = ["cursor", "vscode", "phpstorm"];
+const EDITORS = ["cursor", "vscode", "phpstorm", "zed"];
+const EDITOR_CHOICES = ["none", "cursor", "vscode", "phpstorm", "zed"];
+
+function chosenEditor(config, stored) {
+    if (EDITOR_CHOICES.includes(stored)) {
+        return stored;
+    }
+    const configured = config && config.editor;
+    if (EDITOR_CHOICES.includes(configured)) {
+        return configured;
+    }
+    return "none";
+}
+
+function storedEditor() {
+    try {
+        const value = localStorage.getItem("doska.editor");
+        return EDITOR_CHOICES.includes(value) ? value : null;
+    } catch {
+        return null;
+    }
+}
 
 function editorUrl(config, file, line) {
     const editor = config && config.editor;
@@ -612,6 +633,7 @@ function ensureOverlayStyle() {
   font: 11px/1 ui-sans-serif, system-ui, sans-serif;
   padding: 3px 6px;
   cursor: pointer;
+  text-decoration: none;
 }
 #doska-open { padding: 1px 6px; font: 12px/16px ui-sans-serif, system-ui, sans-serif; }
 `;
@@ -940,11 +962,12 @@ class DoskaToolbar extends HTMLElement {
         this.depthIndex = 0;
         this.suppressClick = false;
         this.hoverEl = null;
-        this.openFile = null;
+        this.editorChoice = null;
     }
 
     connectedCallback() {
         this.config = readConfig(this);
+        this.editorChoice = storedEditor();
         this.dock = resolveDock(this.config);
         this.mode = storedMode() || "dev";
         this.panelPos = storedPanel();
@@ -1086,19 +1109,14 @@ class DoskaToolbar extends HTMLElement {
             overflow: "hidden",
             textOverflow: "ellipsis",
         });
-        this.openButton = document.createElement("button");
+        this.openButton = document.createElement("a");
         this.depth = document.createElement("div");
         this.openButton.id = "doska-open";
-        this.openButton.type = "button";
         this.openButton.hidden = true;
         this.openButton.textContent = "Open";
         this.openButton.setAttribute("aria-label", "Open in editor");
         this.openButton.addEventListener("click", (event) => {
-            event.preventDefault();
             event.stopPropagation();
-            if (this.openFile) {
-                this.openEditorAt(this.openFile.file, this.openFile.line);
-            }
         });
         this.depth.id = "doska-depth";
         this.depth.hidden = true;
@@ -1320,6 +1338,12 @@ class DoskaToolbar extends HTMLElement {
   .dock[data-dock="left"] { grid-area: left; }
   .dock[data-dock="bottom"] { grid-area: bottom; }
   .dock[data-dock="right"] { grid-area: right; }
+  .editors { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
+  .editor-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .editor-grid button { border: 1px solid #3f3f46; background: #232328; border-radius: 8px; padding: 8px; cursor: pointer; }
+  .editor-grid button:hover { background: #2a2a30; }
+  .editor-grid button[aria-pressed="true"] { border-color: #3b82f6; background: #1d3d66; }
+  .hint { margin: 0; color: #a1a1aa; font-size: 12px; line-height: 1.4; }
   .note-filters { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; }
   .note-filter, .note-back {
     display: inline-flex;
@@ -1434,6 +1458,17 @@ class DoskaToolbar extends HTMLElement {
     <button type="button" class="dock" data-dock="bottom">Bottom</button>
     <button type="button" class="dock" data-dock="right">Right</button>
   </div>
+  <div class="head"><span class="title">Editor</span></div>
+  <div class="editors">
+    <div class="editor-grid">
+      <button type="button" data-editor-choice="none">None</button>
+      <button type="button" data-editor-choice="cursor">Cursor</button>
+      <button type="button" data-editor-choice="vscode">VS Code</button>
+      <button type="button" data-editor-choice="phpstorm">PhpStorm</button>
+      <button type="button" data-editor-choice="zed">Zed</button>
+    </div>
+    <p class="hint">None keeps the file in the prompt. The others open it at the line.</p>
+  </div>
   <div class="footer">
     <button type="button" class="grip" data-grip aria-label="Drag position panel">${ICON_GRIP}</button>
   </div>
@@ -1443,7 +1478,7 @@ class DoskaToolbar extends HTMLElement {
   <div class="help">
     <p>Click Inspect, then an element. Write the change and Add or Copy.</p>
     <p>Right-click lists the elements under the pointer. Arrow keys move, and Enter adds one.</p>
-    <p>Command-click or Ctrl-click opens the file. Open does the same.</p>
+    <p>With Inspect on, hold Command (Ctrl) and click an element to open its source file. Open does the same. Choose the editor under Position.</p>
     <p>Notes stores what you add. Select marks notes, then Delete removes them. Delete all removes every note.</p>
     <p>Escape closes the open panel.</p>
   </div>
@@ -1496,7 +1531,13 @@ class DoskaToolbar extends HTMLElement {
         this.dataset.dock = this.dock;
         this.shadowRoot.querySelector(".bar").classList.toggle("vertical", this.dock === "left" || this.dock === "right");
         this.paintDocks();
+        this.paintEditors();
         this.paintModes();
+    }
+
+    editorConfig() {
+        const config = this.config || {};
+        return { ...config, editor: chosenEditor(config, this.editorChoice) };
     }
 
     paintModes() {
@@ -1539,6 +1580,32 @@ class DoskaToolbar extends HTMLElement {
         }
         for (const button of this.shadowRoot.querySelectorAll("[data-dock]")) {
             button.setAttribute("aria-pressed", button.dataset.dock === this.dock ? "true" : "false");
+        }
+    }
+
+    paintEditors() {
+        if (!this.shadowRoot) {
+            return;
+        }
+        const current = chosenEditor(this.config, this.editorChoice);
+        for (const button of this.shadowRoot.querySelectorAll("[data-editor-choice]")) {
+            button.setAttribute("aria-pressed", button.dataset.editorChoice === current ? "true" : "false");
+        }
+    }
+
+    setEditor(editor) {
+        if (!EDITOR_CHOICES.includes(editor)) {
+            return;
+        }
+        this.editorChoice = editor;
+        try {
+            localStorage.setItem("doska.editor", editor);
+        } catch {
+            // Private mode keeps the choice for this page only.
+        }
+        this.paintEditors();
+        if (this.hoverEl && this.hoverEl.isConnected && this.inspecting && !this.depthOpen) {
+            this.paintTarget(this.hoverEl, this.meta);
         }
     }
 
@@ -1774,6 +1841,8 @@ class DoskaToolbar extends HTMLElement {
             this.copyFindings();
         } else if (button.dataset.dock) {
             this.setDock(button.dataset.dock);
+        } else if (button.dataset.editorChoice) {
+            this.setEditor(button.dataset.editorChoice);
         } else if (button.hasAttribute("data-mode-toggle")) {
             this.toggleMode();
         } else if (button.dataset.issue !== undefined) {
@@ -1982,15 +2051,15 @@ class DoskaToolbar extends HTMLElement {
     }
 
     syncOpen(source) {
-        const url = this.depthOpen ? null : editorUrl(this.config, source.file, source.line);
+        const url = this.depthOpen ? null : editorUrl(this.editorConfig(), source.file, source.line);
         if (!this.openButton || !url) {
-            this.openFile = null;
             if (this.openButton) {
                 this.openButton.hidden = true;
+                this.openButton.removeAttribute("href");
             }
             return;
         }
-        this.openFile = { file: source.file, line: source.line };
+        this.openButton.href = url;
         this.openButton.hidden = false;
         const badgeRect = this.badge.getBoundingClientRect();
         const width = this.openButton.offsetWidth || 48;
@@ -2004,7 +2073,6 @@ class DoskaToolbar extends HTMLElement {
 
     hideOverlay() {
         this.hoverEl = null;
-        this.openFile = null;
         if (this.highlight) {
             this.highlight.style.display = "none";
         }
@@ -2076,16 +2144,15 @@ class DoskaToolbar extends HTMLElement {
                 file.title = source.file;
                 row.append(file);
             }
-            if (editorUrl(this.config, source.file, source.line)) {
-                const open = document.createElement("button");
-                open.type = "button";
+            const url = editorUrl(this.editorConfig(), source.file, source.line);
+            if (url) {
+                const open = document.createElement("a");
+                open.href = url;
                 open.dataset.depthOpen = "1";
                 open.textContent = "Open";
                 open.setAttribute("aria-label", "Open in editor");
                 open.addEventListener("click", (click) => {
-                    click.preventDefault();
                     click.stopPropagation();
-                    this.openEditorAt(source.file, source.line);
                 });
                 row.append(open);
             }
@@ -2170,18 +2237,27 @@ class DoskaToolbar extends HTMLElement {
     }
 
     openEditorAt(file, line) {
-        const url = editorUrl(this.config, file, line);
+        const url = editorUrl(this.editorConfig(), file, line);
         if (!url) {
             return false;
         }
+        // A rendered link, clicked while the user's gesture is still active.
+        // display:none and preventDefault both drop the editor protocol.
         const link = document.createElement("a");
         link.href = url;
         link.dataset.doskaEditor = "1";
-        link.style.display = "none";
-        this.suppressClick = true;
+        Object.assign(link.style, {
+            position: "fixed",
+            left: "0",
+            top: "0",
+            width: "1px",
+            height: "1px",
+            overflow: "hidden",
+            opacity: "0",
+        });
         (document.body || document.documentElement).append(link);
         link.click();
-        link.remove();
+        setTimeout(() => link.remove(), 1000);
         return true;
     }
 
