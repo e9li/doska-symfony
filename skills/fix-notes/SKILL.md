@@ -49,7 +49,7 @@ The README section "Connect your agent" has the project-scoped files as well (`.
 1. Call `doska_get_pending`. It returns pending and acknowledged notes, oldest first. Resolved and dismissed notes are omitted.
 2. If the list is empty, say so and stop. Do not poll forever.
 3. Call `doska_acknowledge` with the note id before editing.
-4. Open each element's `file` and `line`. `location` is the same `file:line` from `data-doska-loc`. The path is relative to the project when the frame scope is `app`. Do not search the project for the element when `file` and `line` are present.
+4. Open each element's `file` and `line`. `location` is the same `file:line` from `data-doska-loc`. The path is relative to the project when the frame scope is `app` or `vendor`. `external` is an absolute path. On Symfony that is the template file (`templates/...`, or a bundle file under `vendor/...`), not the Twig name. On Kirby it is `site/...` for PHP and `content/...` for a content file. Do not search the project for the element when `file` and `line` are present.
 5. Make the smallest change that matches the note. Follow the surrounding code.
 6. Call `doska_resolve` with a one-line `summary` of what changed.
 7. Take the next note.

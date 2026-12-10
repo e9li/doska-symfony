@@ -7,6 +7,7 @@ namespace Doska\Twig;
 use Doska\Http\PathScope;
 use ReflectionClass;
 use ReflectionProperty;
+use Twig\Loader\LoaderInterface;
 
 /**
  * Renders the open and close comments around a Twig template.
@@ -19,9 +20,13 @@ final class SourceMapRuntime
     /** @var array<string, string>|null template name => "path:line" */
     private ?array $classByTemplate = null;
 
+    /** @var array<string, array{0: string, 1: string}> */
+    private array $placed = [];
+
     public function __construct(
         private readonly string $projectDir,
         private readonly ?object $componentFactory = null,
+        private readonly ?LoaderInterface $loader = null,
     ) {
     }
 
@@ -31,10 +36,10 @@ final class SourceMapRuntime
             return '';
         }
 
-        [$file, $scope] = PathScope::locate($name, $this->projectDir);
+        [$file, $scope] = $this->place($name);
         $extra = $this->classFile($name);
 
-        return Comments::open(PathScope::frameName($file), $file, 1, $scope, $extra);
+        return Comments::open(PathScope::frameName($name), $file, 1, $scope, $extra);
     }
 
     public function closeTemplate(string $name): string
@@ -43,14 +48,39 @@ final class SourceMapRuntime
             return '';
         }
 
-        [$file] = PathScope::locate($name, $this->projectDir);
-
-        return Comments::close(PathScope::frameName($file));
+        return Comments::close(PathScope::frameName($name));
     }
 
     private function maps(string $name): bool
     {
         return PathScope::isHtmlTemplate($name) && !PathScope::isSkippedTemplate($name);
+    }
+
+    /**
+     * The comment name stays the Twig name. The file is the path on disk,
+     * relative to the project when the template lives inside it.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function place(string $name): array
+    {
+        if (isset($this->placed[$name])) {
+            return $this->placed[$name];
+        }
+
+        $candidate = $name;
+        if (null !== $this->loader) {
+            try {
+                $path = $this->loader->getSourceContext($name)->getPath();
+                if ('' !== $path) {
+                    $candidate = $path;
+                }
+            } catch (\Throwable) {
+                // A missing template keeps the logical name.
+            }
+        }
+
+        return $this->placed[$name] = PathScope::locate($candidate, $this->projectDir);
     }
 
     private function classFile(string $name): ?string

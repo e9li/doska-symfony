@@ -473,7 +473,7 @@ function resolveDock(config) {
 }
 
 function isSkipped(el) {
-    return Boolean(el.closest("#doska-toolbar, #doska-highlight, #doska-badge, #doska-depth, #doska-open, a[data-doska-editor], ux-inspector, .sf-toolbar"));
+    return Boolean(el.closest("#doska-toolbar, #doska-highlight, #doska-badge, #doska-depth, a[data-doska-editor], ux-inspector, .sf-toolbar"));
 }
 
 const EDITORS = ["cursor", "vscode", "phpstorm", "zed"];
@@ -517,6 +517,23 @@ function editorUrl(config, file, line) {
         absolute = "/" + absolute;
     }
     return editor + "://file" + absolute + ":" + at;
+}
+
+// The file is already relative to that project's root, or absolute when it
+// lives outside it. Symfony templates are templates/ or vendor/. Kirby dev
+// files are site/snippets or site/templates. Kirby content mode opens the
+// content file named on the frame.
+function openTarget(source, engine, mode) {
+    const file = source && typeof source.file === "string" ? source.file : "";
+    const line = source && Number.isFinite(source.line) && source.line > 0 ? Math.trunc(source.line) : 1;
+    if (engine === "kirby" && mode === "content" && source && Array.isArray(source.stack)) {
+        const address = contentAddress(source.stack);
+        const match = typeof address === "string" ? /^content\s+(\S+)/.exec(address) : null;
+        if (match) {
+            return { file: match[1], line: 1 };
+        }
+    }
+    return { file, line };
 }
 
 function classText(el) {
@@ -581,8 +598,8 @@ function ensureOverlayStyle() {
     const style = document.createElement("style");
     style.id = "doska-overlay-style";
     style.textContent = `
-#doska-depth, #doska-open { position: fixed; z-index: 2147483647; }
-#doska-depth[hidden], #doska-open[hidden] { display: none !important; }
+#doska-depth { position: fixed; z-index: 2147483647; }
+#doska-depth[hidden] { display: none !important; }
 #doska-depth {
   min-width: 260px;
   max-width: min(420px, calc(100vw - 16px));
@@ -624,7 +641,7 @@ function ensureOverlayStyle() {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#doska-depth [data-depth-open], #doska-open {
+#doska-depth [data-depth-open] {
   flex: none;
   border: 0;
   border-radius: 4px;
@@ -635,7 +652,6 @@ function ensureOverlayStyle() {
   cursor: pointer;
   text-decoration: none;
 }
-#doska-open { padding: 1px 6px; font: 12px/16px ui-sans-serif, system-ui, sans-serif; }
 `;
     document.documentElement.append(style);
 }
@@ -1013,11 +1029,9 @@ class DoskaToolbar extends HTMLElement {
         this.closeDepth();
         this.highlight?.remove();
         this.badge?.remove();
-        this.openButton?.remove();
         this.depth?.remove();
         this.highlight = null;
         this.badge = null;
-        this.openButton = null;
         this.depth = null;
     }
 
@@ -1109,21 +1123,13 @@ class DoskaToolbar extends HTMLElement {
             overflow: "hidden",
             textOverflow: "ellipsis",
         });
-        this.openButton = document.createElement("a");
         this.depth = document.createElement("div");
-        this.openButton.id = "doska-open";
-        this.openButton.hidden = true;
-        this.openButton.textContent = "Open";
-        this.openButton.setAttribute("aria-label", "Open in editor");
-        this.openButton.addEventListener("click", (event) => {
-            event.stopPropagation();
-        });
         this.depth.id = "doska-depth";
         this.depth.hidden = true;
         this.depth.setAttribute("role", "menu");
         this.depth.setAttribute("aria-label", "Elements at the pointer");
         ensureOverlayStyle();
-        document.documentElement.append(this.highlight, this.badge, this.openButton, this.depth);
+        document.documentElement.append(this.highlight, this.badge, this.depth);
     }
 
     markup() {
@@ -1478,7 +1484,7 @@ class DoskaToolbar extends HTMLElement {
   <div class="help">
     <p>Click Inspect, then an element. Write the change and Add or Copy.</p>
     <p>Right-click lists the elements under the pointer. Arrow keys move, and Enter adds one.</p>
-    <p>With Inspect on, hold Command (Ctrl) and click an element to open its source file. Open does the same. Choose the editor under Position.</p>
+    <p>With Inspect on, hold Command (Ctrl) and click an element to open its file. On Kirby, Dev opens the PHP file and Content opens the content file. Choose the editor under Position.</p>
     <p>Notes stores what you add. Select marks notes, then Delete removes them. Delete all removes every note.</p>
     <p>Escape closes the open panel.</p>
   </div>
@@ -2011,9 +2017,6 @@ class DoskaToolbar extends HTMLElement {
         if (!this.inspecting || this.depthOpen) {
             return;
         }
-        if (this.openButton && event.target instanceof Element && this.openButton.contains(event.target)) {
-            return;
-        }
         if (this.ignored(event.target)) {
             this.hideOverlay();
             return;
@@ -2047,28 +2050,6 @@ class DoskaToolbar extends HTMLElement {
         this.badge.style.left = Math.min(rect.right - 8, window.innerWidth - 40) + "px";
         this.badge.style.top = top + "px";
         this.badge.style.transform = "translateX(-100%)";
-        this.syncOpen(source);
-    }
-
-    syncOpen(source) {
-        const url = this.depthOpen ? null : editorUrl(this.editorConfig(), source.file, source.line);
-        if (!this.openButton || !url) {
-            if (this.openButton) {
-                this.openButton.hidden = true;
-                this.openButton.removeAttribute("href");
-            }
-            return;
-        }
-        this.openButton.href = url;
-        this.openButton.hidden = false;
-        const badgeRect = this.badge.getBoundingClientRect();
-        const width = this.openButton.offsetWidth || 48;
-        let left = badgeRect.left - width - 4;
-        if (left < 4) {
-            left = Math.min(badgeRect.right + 4, window.innerWidth - width - 4);
-        }
-        this.openButton.style.left = left + "px";
-        this.openButton.style.top = badgeRect.top + "px";
     }
 
     hideOverlay() {
@@ -2078,9 +2059,6 @@ class DoskaToolbar extends HTMLElement {
         }
         if (this.badge) {
             this.badge.style.display = "none";
-        }
-        if (this.openButton) {
-            this.openButton.hidden = true;
         }
     }
 
@@ -2092,7 +2070,7 @@ class DoskaToolbar extends HTMLElement {
         if (!(target instanceof Element)) {
             return;
         }
-        if (this.depth.contains(target) || target === this.openButton || this.contains(target)) {
+        if (this.depth.contains(target) || this.contains(target)) {
             return;
         }
         this.closeDepth();
@@ -2101,7 +2079,7 @@ class DoskaToolbar extends HTMLElement {
 
     depthMenu(event) {
         if (event.target instanceof Element && isSkipped(event.target)) {
-            if (this.depth?.contains(event.target) || this.openButton?.contains(event.target)) {
+            if (this.depth?.contains(event.target)) {
                 event.preventDefault();
             }
             return;
@@ -2136,15 +2114,16 @@ class DoskaToolbar extends HTMLElement {
             size.textContent = depthSize(el.getBoundingClientRect());
             row.append(label, size);
             const source = resolveSource(el);
-            const fileLabel = depthFile(source);
+            const target = openTarget(source, this.config.engine, this.mode);
+            const fileLabel = depthFile(target);
             if (fileLabel) {
                 const file = document.createElement("span");
                 file.dataset.depthFile = "1";
                 file.textContent = fileLabel;
-                file.title = source.file;
+                file.title = target.file;
                 row.append(file);
             }
-            const url = editorUrl(this.editorConfig(), source.file, source.line);
+            const url = editorUrl(this.editorConfig(), target.file, target.line);
             if (url) {
                 const open = document.createElement("a");
                 open.href = url;
@@ -2233,7 +2212,8 @@ class DoskaToolbar extends HTMLElement {
 
     openEditorFor(el) {
         const source = resolveSource(el);
-        return this.openEditorAt(source.file, source.line);
+        const target = openTarget(source, this.config.engine, this.mode);
+        return this.openEditorAt(target.file, target.line);
     }
 
     openEditorAt(file, line) {

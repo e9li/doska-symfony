@@ -53,7 +53,7 @@ final class DoskaBundle extends AbstractBundle
                 ->enumNode('editor')
                     ->values(['none', 'cursor', 'vscode', 'phpstorm', 'zed'])
                     ->defaultValue('none')
-                    ->info('Editor opened by Command-click and the Open control. none leaves the file in the prompt only. Position in the toolbar can override this for the current browser.')
+                    ->info('Editor opened by Command-click and Open in the element list. none leaves the file in the prompt only. Position in the toolbar can override this for the current browser.')
                 ->end()
                 ->arrayNode('position')
                     ->addDefaultsIfNotSet()
@@ -126,6 +126,7 @@ final class DoskaBundle extends AbstractBundle
         $runtime = $container->services()
             ->set(SourceMapRuntime::class)
                 ->arg('$projectDir', $projectDir)
+                ->arg('$loader', new Reference('twig.loader'))
                 ->tag('twig.runtime');
 
         if (class_exists(\Symfony\UX\TwigComponent\ComponentFactory::class)) {

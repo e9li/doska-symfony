@@ -6,6 +6,7 @@ namespace Doska\Twig;
 
 use Doska\Http\PathScope;
 use Twig\Environment;
+use Twig\Source;
 use Twig\Node\BlockNode;
 use Twig\Node\BlockReferenceNode;
 use Twig\Node\IncludeNode;
@@ -62,7 +63,7 @@ final class SourceMapNodeVisitor implements NodeVisitorInterface
             return $node;
         }
 
-        [$file] = PathScope::locate($name, $this->projectDir);
+        [$file] = $this->located($source);
         $stamped = $this->stamp($node->getAttribute('data'), $file, $node->getTemplateLine());
         if ($stamped !== $node->getAttribute('data')) {
             $node->setAttribute('data', $stamped);
@@ -102,7 +103,7 @@ final class SourceMapNodeVisitor implements NodeVisitorInterface
             if (!$this->blockHasMarkup($node->getNode('body'))) {
                 return $node;
             }
-            [$file, $scope] = PathScope::locate($sourceName, $this->projectDir);
+            [$file, $scope] = $this->located($node->getSourceContext());
             $line = $node->getTemplateLine();
             $name = 'block:'.$node->getAttribute('name');
             $node->setNode('body', new Node([
@@ -115,7 +116,7 @@ final class SourceMapNodeVisitor implements NodeVisitorInterface
         }
 
         if ($node instanceof IncludeNode || $this->isComponent($node)) {
-            [$file, $scope] = PathScope::locate($sourceName, $this->projectDir);
+            [$file, $scope] = $this->located($node->getSourceContext());
             $line = $node->getTemplateLine();
 
             return new Node([
@@ -130,6 +131,19 @@ final class SourceMapNodeVisitor implements NodeVisitorInterface
     public function getPriority(): int
     {
         return 0;
+    }
+
+    /**
+     * Filesystem path when the loader has one. A string template keeps its name.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function located(?Source $source): array
+    {
+        $path = $source?->getPath() ?? '';
+        $name = $source?->getName() ?? '';
+
+        return PathScope::locate('' !== $path ? $path : $name, $this->projectDir);
     }
 
     private function maps(string $name): bool
