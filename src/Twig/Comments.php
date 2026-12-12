@@ -9,7 +9,7 @@ namespace Doska\Twig;
  *
  * Open:  <!-- <Name> path:line (app|vendor|external) | optional extra -->
  * Close: <!-- </Name> -->
- * Caller: <!-- @caller path:line (app|vendor|external) -->
+ * Caller: <!-- @caller path:line (app|vendor|external) | optional arguments -->
  */
 final class Comments
 {
@@ -34,9 +34,14 @@ final class Comments
         return sprintf('<!-- </%s> -->', self::safe($name));
     }
 
-    public static function caller(string $file, int $line, string $scope = 'app'): string
+    public static function caller(string $file, int $line, string $scope = 'app', ?string $arguments = null): string
     {
-        return sprintf('<!-- @caller %s:%d (%s) -->', self::safe($file), $line, $scope);
+        $comment = sprintf('<!-- @caller %s:%d (%s)', self::safe($file), $line, $scope);
+        if (null !== $arguments && '' !== $arguments) {
+            $comment .= ' | '.self::safe($arguments);
+        }
+
+        return $comment.' -->';
     }
 
     /**

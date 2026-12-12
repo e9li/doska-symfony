@@ -9,6 +9,9 @@ use Twig\Environment;
 use Twig\Source;
 use Twig\Node\BlockNode;
 use Twig\Node\BlockReferenceNode;
+use Twig\Node\Expression\ArrayExpression;
+use Twig\Node\Expression\ConstantExpression;
+use Twig\Node\Expression\Unary\SpreadUnary;
 use Twig\Node\IncludeNode;
 use Twig\Node\ModuleNode;
 use Twig\Node\Node;
@@ -118,9 +121,10 @@ final class SourceMapNodeVisitor implements NodeVisitorInterface
         if ($node instanceof IncludeNode || $this->isComponent($node)) {
             [$file, $scope] = $this->located($node->getSourceContext());
             $line = $node->getTemplateLine();
+            $arguments = $this->isComponent($node) ? $this->componentArguments($node) : null;
 
             return new Node([
-                new CommentNode(Comments::caller($file, $line, $scope), $line),
+                new CommentNode(Comments::caller($file, $line, $scope, $arguments), $line),
                 $node,
             ]);
         }
@@ -158,6 +162,77 @@ final class SourceMapNodeVisitor implements NodeVisitorInterface
         $class = 'Symfony\\UX\\TwigComponent\\Twig\\ComponentNode';
 
         return class_exists($class) && $node instanceof $class;
+    }
+
+    /**
+     * Literal arguments written on the component call. A Twig expression is
+     * recorded as name=…, and a spread as .... Includes have no arguments.
+     * The comment cannot hold "--", so Comments::safe strips it.
+     */
+    private function componentArguments(Node $node): ?string
+    {
+        if (!$node->hasNode('props')) {
+            return null;
+        }
+
+        $props = $node->getNode('props');
+        if (!$props instanceof ArrayExpression) {
+            return null;
+        }
+
+        $parts = [];
+        foreach ($props->getKeyValuePairs() as $pair) {
+            $value = $pair['value'];
+            if ($value instanceof SpreadUnary) {
+                $parts[] = '...';
+                continue;
+            }
+            $key = $pair['key'];
+            if (!$key instanceof ConstantExpression || !\is_string($key->getAttribute('value'))) {
+                continue;
+            }
+            $name = $key->getAttribute('value');
+            if (1 !== preg_match('/^[A-Za-z_@:][A-Za-z0-9_.:@-]*$/', $name)) {
+                continue;
+            }
+            $parts[] = $this->formatArgument($name, $value);
+        }
+
+        if ([] === $parts) {
+            return null;
+        }
+
+        $text = implode(' ', $parts);
+        if (\strlen($text) > 500) {
+            $text = rtrim(substr($text, 0, 496)).'…';
+        }
+
+        return $text;
+    }
+
+    private function formatArgument(string $name, Node $value): string
+    {
+        if (!$value instanceof ConstantExpression) {
+            return $name.'=…';
+        }
+
+        $literal = $value->getAttribute('value');
+        if (true === $literal) {
+            return $name;
+        }
+        if (false === $literal) {
+            return $name.'=false';
+        }
+        if (null === $literal) {
+            return $name.'=null';
+        }
+        if (\is_int($literal) || \is_float($literal)) {
+            return $name.'='.$literal;
+        }
+
+        $text = str_replace(["\r\n", "\r", "\n", '"'], [' ', ' ', ' ', '\\"'], (string) $literal);
+
+        return $name.'="'.$text.'"';
     }
 
     /**

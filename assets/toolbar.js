@@ -7,7 +7,7 @@
  */
 const openRe = /^\s*<([^>]+)>\s+(\S+):(\d+)\s+\((app|vendor|external)\)(?:\s+\|\s+(.+?))?\s*$/;
 const closeRe = /^\s*<\/([^>]+)>\s*$/;
-const callerRe = /^\s*@caller\s+(\S+):(\d+)\s+\((app|vendor|external)\)\s*$/;
+const callerRe = /^\s*@caller\s+(\S+):(\d+)\s+\((app|vendor|external)\)(?:\s+\|\s+(.+?))?\s*$/;
 
 function resolveSource(el) {
     const iterator = document.createNodeIterator(document.documentElement, NodeFilter.SHOW_COMMENT);
@@ -22,6 +22,10 @@ function resolveSource(el) {
         let match;
         if ((match = callerRe.exec(text))) {
             pendingCaller = { file: match[1], line: Number(match[2]), scope: match[3] };
+            const args = match[4] ? match[4].trim() : "";
+            if (args !== "") {
+                pendingCaller.arguments = args;
+            }
         } else if ((match = openRe.exec(text))) {
             stack.push({
                 name: match[1],
@@ -240,6 +244,7 @@ function elementInfo(el, page) {
         line: call ? call.line : source.line,
         templateFile: call ? source.file : null,
         templateLine: call ? source.line : null,
+        arguments: call && call.arguments ? call.arguments : null,
         stack: source.stack,
         ux: uxDetails(el),
         stimulus: parts.stimulus,
@@ -312,8 +317,11 @@ function frameworkDetails(info, mode) {
         parts.push("");
     }
     if (info.templateFile) {
-        parts.push("The component is used at:", "", info.file + ":" + info.line, "");
-        parts.push("The component template is at:", "", info.templateFile + ":" + info.templateLine, "");
+        parts.push("The component is used at:", "", info.file + ":" + info.line);
+        if (info.arguments) {
+            parts.push("", "Arguments:", info.arguments);
+        }
+        parts.push("", "The component template is at:", "", info.templateFile + ":" + info.templateLine, "");
     } else if (info.file) {
         parts.push("The element source is at:", "", info.file + ":" + info.line, "");
     }
@@ -704,9 +712,27 @@ function componentCall(source) {
             return null;
         }
         const line = Number.isFinite(caller.line) && caller.line > 0 ? Math.trunc(caller.line) : 1;
-        return { file: caller.file, line };
+        const call = { file: caller.file, line };
+        if (typeof caller.arguments === "string" && caller.arguments !== "") {
+            call.arguments = caller.arguments;
+        }
+        return call;
     }
     return null;
+}
+
+// The component template is the file the clicked tag lives in. The call site
+// stays on openTarget. Kirby snippets are not Twig components.
+function componentTemplate(source, engine) {
+    if (engine === "kirby" || !componentCall(source)) {
+        return null;
+    }
+    const file = source && typeof source.file === "string" ? source.file : "";
+    if (file === "") {
+        return null;
+    }
+    const line = source && Number.isFinite(source.line) && source.line > 0 ? Math.trunc(source.line) : 1;
+    return { file, line };
 }
 
 // The file is already relative to that project's root, or absolute when it
@@ -731,6 +757,39 @@ function openTarget(source, engine, mode) {
         }
     }
     return { file, line };
+}
+
+// Alt+Shift+I. event.code stays KeyI when Option changes the character.
+// DevTools uses Ctrl+Shift+I and Command+Option+I, so those stay free.
+function inspectChord(event) {
+    if (!event || event.type !== "keydown" || event.repeat) {
+        return false;
+    }
+    if (event.code !== "KeyI" && event.key !== "I" && event.key !== "i") {
+        return false;
+    }
+    if (!event.altKey || !event.shiftKey || event.metaKey || event.ctrlKey) {
+        return false;
+    }
+    return !typingTarget(event);
+}
+
+function typingTarget(event) {
+    const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+    const nodes = path.length > 0 ? path : [event.target];
+    for (const node of nodes) {
+        if (!node || node.nodeType !== 1) {
+            continue;
+        }
+        if (node.isContentEditable) {
+            return true;
+        }
+        const tag = node.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+            return true;
+        }
+    }
+    return false;
 }
 
 function classText(el) {
@@ -838,7 +897,8 @@ function ensureOverlayStyle() {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#doska-depth [data-depth-open] {
+#doska-depth [data-depth-open],
+#doska-depth [data-depth-template] {
   flex: none;
   border: 0;
   border-radius: 4px;
@@ -1694,9 +1754,9 @@ class DoskaToolbar extends HTMLElement {
     <p>Click Inspect, then an element. Write the change and Add or Copy.</p>
     <p>Changing pages keeps the prompt. A link click follows the link instead of selecting it. Each chip keeps the page it came from.</p>
     <p>Right-click lists the elements under the pointer. Arrow keys move, and Enter adds one.</p>
-    <p>With Inspect on, hold Command (Ctrl) and click an element to open its file. A Twig component opens the template that uses it. On Kirby, Dev opens the PHP file and Content opens the content file. Choose the editor under Position.</p>
+    <p>With Inspect on, hold Command (Ctrl) and click an element to open its file. A Twig component opens the template that uses it. Option-click (Alt), or Template in the element list, opens the component template. On Kirby, Dev opens the PHP file and Content opens the content file. Choose the editor under Position.</p>
     <p>Notes stores what you add. Select marks notes, then Delete removes them. Delete all removes every note.</p>
-    <p>Escape closes the open panel.</p>
+    <p>Alt+Shift+I starts or stops Inspect. Escape closes the open panel.</p>
   </div>
   <div class="footer">
     <button type="button" class="grip" data-grip aria-label="Drag help panel">${ICON_GRIP}</button>
@@ -1704,7 +1764,7 @@ class DoskaToolbar extends HTMLElement {
 </div>
 <div class="bar">
   <span class="mark" title="Doska">${MARK}</span>
-  <button type="button" class="tool" data-tool="inspect" data-tip="Inspect" aria-pressed="false" aria-label="Inspect">${ICON_INSPECT}</button>
+  <button type="button" class="tool" data-tool="inspect" data-tip="Inspect · Alt+Shift+I" aria-keyshortcuts="Alt+Shift+I" aria-pressed="false" aria-label="Inspect">${ICON_INSPECT}</button>
   <button type="button" class="tool" data-tool="a11y" data-tip="Accessibility" aria-pressed="false" aria-label="Accessibility">${ICON_A11Y}</button>
   <button type="button" class="tool" data-tool="notes" data-tip="Notes" aria-pressed="false" aria-label="Notes">${ICON_NOTES}</button>
   <button type="button" class="tool" data-mode-toggle hidden data-tip="Dev" aria-label="Dev">${ICON_DEV}</button>
@@ -2165,6 +2225,12 @@ class DoskaToolbar extends HTMLElement {
 
     key(event) {
         this.meta = event.metaKey || event.ctrlKey;
+        if (inspectChord(event)) {
+            event.preventDefault();
+            event.stopPropagation();
+            this.setTool("inspect");
+            return;
+        }
         if (this.depthOpen && event.type === "keydown") {
             if (event.key === "Escape") {
                 event.preventDefault();
@@ -2346,9 +2412,23 @@ class DoskaToolbar extends HTMLElement {
                 });
                 row.append(open);
             }
+            const template = componentTemplate(source, this.config.engine);
+            const templateUrl = template ? editorUrl(this.editorConfig(), template.file, template.line) : null;
+            if (templateUrl) {
+                const link = document.createElement("a");
+                link.href = templateUrl;
+                link.dataset.depthTemplate = "1";
+                link.textContent = "Template";
+                link.title = template.file + ":" + template.line;
+                link.setAttribute("aria-label", "Open component template");
+                link.addEventListener("click", (click) => {
+                    click.stopPropagation();
+                });
+                row.append(link);
+            }
             row.addEventListener("mouseenter", () => this.focusDepth(index));
             row.addEventListener("click", (click) => {
-                if (click.target instanceof Element && click.target.closest("[data-depth-open]")) {
+                if (click.target instanceof Element && click.target.closest("[data-depth-open], [data-depth-template]")) {
                     return;
                 }
                 click.preventDefault();
@@ -2427,6 +2507,14 @@ class DoskaToolbar extends HTMLElement {
         return this.openEditorAt(target.file, target.line);
     }
 
+    openComponentTemplate(el) {
+        const template = componentTemplate(resolveSource(el), this.config.engine);
+        if (!template) {
+            return false;
+        }
+        return this.openEditorAt(template.file, template.line);
+    }
+
     openEditorAt(file, line) {
         const url = editorUrl(this.editorConfig(), file, line);
         if (!url) {
@@ -2467,6 +2555,11 @@ class DoskaToolbar extends HTMLElement {
         }
         const el = event.target instanceof Element ? event.target : event.target.parentElement;
         if (!el) {
+            return;
+        }
+        if (event.altKey && !event.metaKey && !event.ctrlKey && this.openComponentTemplate(el)) {
+            event.preventDefault();
+            event.stopPropagation();
             return;
         }
         if ((event.metaKey || event.ctrlKey) && this.openEditorFor(el)) {

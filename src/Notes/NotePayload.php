@@ -119,7 +119,7 @@ final class NotePayload
     }
 
     /**
-     * @return array{file: ?string, line: ?int, scope: ?string}|null
+     * @return array{file: ?string, line: ?int, scope: ?string, arguments?: string}|null
      */
     private static function caller(mixed $value): ?array
     {
@@ -132,8 +132,16 @@ final class NotePayload
             'line' => self::line($value['line'] ?? null),
             'scope' => self::scope($value['scope'] ?? null),
         ];
+        if (null === $caller['file']) {
+            return null;
+        }
 
-        return null === $caller['file'] ? null : $caller;
+        $arguments = self::nullable($value['arguments'] ?? null, 500);
+        if (null !== $arguments) {
+            $caller['arguments'] = $arguments;
+        }
+
+        return $caller;
     }
 
     /**
