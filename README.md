@@ -32,6 +32,8 @@ Clear the cache once so Twig recompiles with the source map:
 php bin/console cache:clear
 ```
 
+Changing pages keeps one prompt. A link click follows the link. Command-click on a Twig component opens the template that uses it. The prompt names that template first, then the component template.
+
 See the [canonical Doska README](https://git.e9li.com/e9li/doska) for the prompt contents, configuration, accessibility checks, notes panel, and agent setup. Development happens in that monorepo; this package repository is generated and is read-only.
 
 ## License

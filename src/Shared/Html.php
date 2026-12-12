@@ -70,4 +70,21 @@ final class Html
 
         return null;
     }
+
+    /**
+     * Page fields for the current response. The toolbar element is
+     * turbo-permanent, so this marker is what a later visit reads.
+     *
+     * @param array{controller?: ?string, source?: ?string, route?: ?string} $page
+     */
+    public static function pageMarker(array $page): string
+    {
+        $json = json_encode([
+            'controller' => $page['controller'] ?? null,
+            'source' => $page['source'] ?? null,
+            'route' => $page['route'] ?? null,
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP);
+
+        return '<script type="application/json" id="doska-page">'.$json.'</script>';
+    }
 }

@@ -181,7 +181,11 @@ final class InjectToolbarListener
         );
         $src = htmlspecialchars($scriptUrl, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 
-        $element = "\n".'<doska-toolbar id="doska-toolbar" data-turbo-permanent data-config="'.$configAttr.'"></doska-toolbar>'."\n";
+        $element = "\n".Html::pageMarker([
+            'controller' => $config['controller'],
+            'source' => $config['source'],
+            'route' => $config['route'],
+        ])."\n".'<doska-toolbar id="doska-toolbar" data-turbo-permanent data-config="'.$configAttr.'"></doska-toolbar>'."\n";
         $script = "\n".'<script type="module" id="doska-toolbar-script" src="'.$src.'"></script>'."\n";
 
         if (!str_contains($content, 'id="doska-toolbar-script"')) {

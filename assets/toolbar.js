@@ -211,25 +211,45 @@ function uxParts(el) {
     return { stimulus, live, turbo };
 }
 
-function elementInfo(el) {
+function pageSnapshot(config, mode) {
+    const page = {
+        url: location.href,
+        route: config && config.route ? config.route : null,
+        controller: config && config.controller ? config.controller : null,
+        source: config && config.source ? config.source : null,
+    };
+    if (config && config.engine === "kirby" && (mode === "dev" || mode === "content")) {
+        page.mode = mode;
+    }
+    return page;
+}
+
+function elementInfo(el, page) {
     const source = resolveSource(el);
     const text = (el.innerText || "").replace(/\s+/g, " ").trim().slice(0, 200);
     const selected = window.getSelection();
     const selectedText = selected && el.contains(selected.anchorNode) ? selected.toString().trim() : "";
     const parts = uxParts(el);
-    return {
+    const call = componentCall(source);
+    const info = {
         tagName: el.tagName.toLowerCase(),
         selector: cssPath(el),
         textContent: text,
         selectedText,
-        file: source.file,
-        line: source.line,
+        file: call ? call.file : source.file,
+        line: call ? call.line : source.line,
+        templateFile: call ? source.file : null,
+        templateLine: call ? source.line : null,
         stack: source.stack,
         ux: uxDetails(el),
         stimulus: parts.stimulus,
         live: parts.live,
         turbo: parts.turbo,
     };
+    if (page && page.url) {
+        info.page = page;
+    }
+    return info;
 }
 
 function contentAddress(stack) {
@@ -249,8 +269,37 @@ function contentAddress(stack) {
     return page;
 }
 
+function referenceMode(info, fallback) {
+    const mode = info.page && info.page.mode;
+    if (mode === "dev" || mode === "content") {
+        return mode;
+    }
+    return fallback;
+}
+
+function selectedPageText(page) {
+    if (!page || !page.url) {
+        return "";
+    }
+    const lines = [
+        "Selected on:",
+        "url: " + page.url,
+        "controller: " + (page.controller || ""),
+        "source: " + (page.source || ""),
+        "route: " + (page.route || ""),
+    ];
+    if (page.mode === "dev" || page.mode === "content") {
+        lines.push("mode: " + page.mode);
+    }
+    return lines.join("\n");
+}
+
 function frameworkDetails(info, mode) {
     const parts = [];
+    const selected = selectedPageText(info.page);
+    if (selected) {
+        parts.push(selected, "");
+    }
     if (mode === "content" || mode === "dev") {
         const address = contentAddress(info.stack);
         if (mode === "content") {
@@ -262,7 +311,10 @@ function frameworkDetails(info, mode) {
         }
         parts.push("");
     }
-    if (info.file) {
+    if (info.templateFile) {
+        parts.push("The component is used at:", "", info.file + ":" + info.line, "");
+        parts.push("The component template is at:", "", info.templateFile + ":" + info.templateLine, "");
+    } else if (info.file) {
         parts.push("The element source is at:", "", info.file + ":" + info.line, "");
     }
     const tree = treeText(info.stack);
@@ -290,10 +342,15 @@ function buildPrompt(config, chips, userText, mode) {
             "<selector>",
             info.selector,
             "</selector>",
-            "<framework-details>",
-            frameworkDetails(info, kirbyMode),
-            "</framework-details>",
         ];
+        if (info.page && info.page.url) {
+            body.push("<url>", info.page.url, "</url>");
+        }
+        body.push(
+            "<framework-details>",
+            frameworkDetails(info, referenceMode(info, kirbyMode)),
+            "</framework-details>",
+        );
         if (info.textContent) {
             body.push("<text-content>", info.textContent, "</text-content>");
         }
@@ -342,20 +399,112 @@ function noteBody(config, content, mode) {
         source: config.source || null,
         route: config.route || null,
         mode: config.engine === "kirby" ? (mode || null) : null,
-        elements: content.chips.map((info) => ({
-            tag: info.tagName,
-            selector: info.selector,
-            location: info.file ? info.file + ":" + info.line : null,
-            file: info.file,
-            line: info.line,
-            stack: info.stack,
-            text: info.textContent,
-            selectedText: info.selectedText || "",
-            stimulus: info.stimulus || null,
-            live: info.live || null,
-            turbo: info.turbo || null,
-        })),
+        elements: content.chips.map((info) => {
+            const page = info.page || {};
+            const chipMode = page.mode === "dev" || page.mode === "content" ? page.mode : null;
+            return {
+                tag: info.tagName,
+                selector: info.selector,
+                location: info.file ? info.file + ":" + info.line : null,
+                file: info.file,
+                line: info.line,
+                stack: info.stack,
+                text: info.textContent,
+                selectedText: info.selectedText || "",
+                url: page.url || null,
+                route: page.route || null,
+                controller: page.controller || null,
+                source: page.source || null,
+                mode: chipMode,
+                stimulus: info.stimulus || null,
+                live: info.live || null,
+                turbo: info.turbo || null,
+            };
+        }),
     };
+}
+
+const DRAFT_KEY = "doska.draft";
+
+function chipLabel(info) {
+    const stack = Array.isArray(info.stack) ? info.stack : [];
+    const name = componentLabel(stack) || info.tagName || "element";
+    const url = info.page && info.page.url;
+    if (!url || samePage(url)) {
+        return name;
+    }
+    const path = notePath(url);
+    return path ? name + " · " + path : name;
+}
+
+function draftRecord(parts, open) {
+    const list = Array.isArray(parts) ? parts.filter((part) => part && (part.type === "text" || part.type === "chip")) : [];
+    const meaningful = list.some((part) => {
+        if (part.type === "chip" && part.info) {
+            return true;
+        }
+        return part.type === "text" && typeof part.text === "string" && part.text.trim() !== "";
+    });
+    if (!open && !meaningful) {
+        return null;
+    }
+    return { open: Boolean(open), parts: list };
+}
+
+function readDraft() {
+    try {
+        const raw = sessionStorage.getItem(DRAFT_KEY);
+        if (!raw) {
+            return null;
+        }
+        const draft = JSON.parse(raw);
+        if (!draft || !Array.isArray(draft.parts)) {
+            return null;
+        }
+        return { open: Boolean(draft.open), parts: draft.parts };
+    } catch {
+        return null;
+    }
+}
+
+function writeDraft(parts, open) {
+    try {
+        const record = draftRecord(parts, open);
+        if (!record) {
+            sessionStorage.removeItem(DRAFT_KEY);
+            return;
+        }
+        sessionStorage.setItem(DRAFT_KEY, JSON.stringify(record));
+    } catch {
+        // Ignore storage failures.
+    }
+}
+
+function editorParts(nodes) {
+    const parts = [];
+    for (const node of nodes) {
+        if (node.nodeType === Node.TEXT_NODE) {
+            parts.push({ type: "text", text: node.textContent || "" });
+        } else if (node.dataset && node.dataset.chip && node._info) {
+            parts.push({ type: "chip", info: node._info });
+        }
+    }
+    return parts;
+}
+
+function navigationLink(el) {
+    if (!(el instanceof Element)) {
+        return null;
+    }
+    const link = el.closest("a[href]");
+    if (!link || isSkipped(link)) {
+        return null;
+    }
+    const href = (link.getAttribute("href") || "").trim();
+    if (href === "" || href === "#" || href.toLowerCase().startsWith("javascript:")) {
+        return null;
+    }
+    return link;
 }
 
 function readConfig(host) {
@@ -519,10 +668,52 @@ function editorUrl(config, file, line) {
     return editor + "://file" + absolute + ":" + at;
 }
 
+// A Twig component frame has a short name (Button, Form:Row) or a PHP class
+// in extra. Includes and page templates keep a .twig name. Kirby frames use
+// a snippet: or template: prefix.
+function isTwigComponent(frame) {
+    if (!frame || typeof frame.name !== "string") {
+        return false;
+    }
+    const name = frame.name;
+    if (name === "controller" || name.startsWith("block:") || name.startsWith("snippet:") || name.startsWith("template:")) {
+        return false;
+    }
+    const extra = typeof frame.extra === "string" ? frame.extra : "";
+    if (extra !== "" && !extra.startsWith("content ") && /\.php:\d+$/.test(extra)) {
+        return true;
+    }
+    return !name.includes(".") && !name.includes("/");
+}
+
+// When the clicked tag lives in a component template, the useful file is the
+// template that renders that component.
+function componentCall(source) {
+    const stack = source && Array.isArray(source.stack) ? source.stack : [];
+    const file = source && typeof source.file === "string" ? source.file : "";
+    if (file === "") {
+        return null;
+    }
+    for (let i = stack.length - 1; i >= 0; i -= 1) {
+        const frame = stack[i];
+        if (!isTwigComponent(frame) || frame.file !== file) {
+            continue;
+        }
+        const caller = frame.caller;
+        if (!caller || typeof caller.file !== "string" || caller.file === "" || caller.file === file) {
+            return null;
+        }
+        const line = Number.isFinite(caller.line) && caller.line > 0 ? Math.trunc(caller.line) : 1;
+        return { file: caller.file, line };
+    }
+    return null;
+}
+
 // The file is already relative to that project's root, or absolute when it
 // lives outside it. Symfony templates are templates/ or vendor/. Kirby dev
 // files are site/snippets or site/templates. Kirby content mode opens the
-// content file named on the frame.
+// content file named on the frame. A Twig component opens the template that
+// uses it.
 function openTarget(source, engine, mode) {
     const file = source && typeof source.file === "string" ? source.file : "";
     const line = source && Number.isFinite(source.line) && source.line > 0 ? Math.trunc(source.line) : 1;
@@ -531,6 +722,12 @@ function openTarget(source, engine, mode) {
         const match = typeof address === "string" ? /^content\s+(\S+)/.exec(address) : null;
         if (match) {
             return { file: match[1], line: 1 };
+        }
+    }
+    if (engine !== "kirby") {
+        const call = componentCall(source);
+        if (call) {
+            return call;
         }
     }
     return { file, line };
@@ -966,6 +1163,7 @@ class DoskaToolbar extends HTMLElement {
         this.notesJson = "";
         this.notesError = false;
         this.pendingJump = null;
+        this.pendingJumpIndex = 0;
         this.sending = false;
         this.onMove = null;
         this.onClick = null;
@@ -1006,17 +1204,12 @@ class DoskaToolbar extends HTMLElement {
             }
         }
         this.attachPageListeners();
-        let jump = null;
-        try {
-            jump = sessionStorage.getItem("doska.jump");
-            if (jump) {
-                sessionStorage.removeItem("doska.jump");
-            }
-        } catch {
-            jump = null;
-        }
-        if (jump) {
-            this.pendingJump = jump;
+        this.refreshPageConfig();
+        const jump = this.takeJump();
+        this.restoreDraft(Boolean(jump.id));
+        if (jump.id) {
+            this.pendingJump = jump.id;
+            this.pendingJumpIndex = jump.index;
             this.setTool("notes");
         } else if (this.tool === "notes") {
             this.startNotesPoll();
@@ -1024,6 +1217,7 @@ class DoskaToolbar extends HTMLElement {
     }
 
     disconnectedCallback() {
+        this.saveDraft();
         this.stopNotesPoll();
         this.detachPageListeners();
         this.closeDepth();
@@ -1050,6 +1244,7 @@ class DoskaToolbar extends HTMLElement {
             this.syncPlaceholder();
             this.noteChanged();
             this.keepCaret();
+            this.saveDraft();
         });
     }
 
@@ -1075,9 +1270,23 @@ class DoskaToolbar extends HTMLElement {
         document.addEventListener("keyup", this.onKey, true);
         window.addEventListener("scroll", this.onReflow, true);
         window.addEventListener("resize", this.onReflow);
+        this.onPageHide = () => this.saveDraft();
+        this.onTurboLoad = () => this.refreshPageConfig();
+        window.addEventListener("pagehide", this.onPageHide);
+        document.addEventListener("turbo:before-visit", this.onPageHide);
+        document.addEventListener("turbo:load", this.onTurboLoad);
     }
 
     detachPageListeners() {
+        if (this.onPageHide) {
+            window.removeEventListener("pagehide", this.onPageHide);
+            document.removeEventListener("turbo:before-visit", this.onPageHide);
+            this.onPageHide = null;
+        }
+        if (this.onTurboLoad) {
+            document.removeEventListener("turbo:load", this.onTurboLoad);
+            this.onTurboLoad = null;
+        }
         if (!this.onMove) {
             return;
         }
@@ -1483,8 +1692,9 @@ class DoskaToolbar extends HTMLElement {
   <div class="head"><span class="title">Help</span></div>
   <div class="help">
     <p>Click Inspect, then an element. Write the change and Add or Copy.</p>
+    <p>Changing pages keeps the prompt. A link click follows the link instead of selecting it. Each chip keeps the page it came from.</p>
     <p>Right-click lists the elements under the pointer. Arrow keys move, and Enter adds one.</p>
-    <p>With Inspect on, hold Command (Ctrl) and click an element to open its file. On Kirby, Dev opens the PHP file and Content opens the content file. Choose the editor under Position.</p>
+    <p>With Inspect on, hold Command (Ctrl) and click an element to open its file. A Twig component opens the template that uses it. On Kirby, Dev opens the PHP file and Content opens the content file. Choose the editor under Position.</p>
     <p>Notes stores what you add. Select marks notes, then Delete removes them. Delete all removes every note.</p>
     <p>Escape closes the open panel.</p>
   </div>
@@ -1816,9 +2026,10 @@ class DoskaToolbar extends HTMLElement {
             this.noteDeleteConfirm = false;
         }
         this.showPanel(tool ? PANEL_FOR_TOOL[tool] : null);
-        if (tool === "inspect") {
+        if (tool === "inspect" && this.editor) {
             this.editor.focus();
         }
+        this.saveDraft();
     }
 
     onShadowClick(event) {
@@ -1906,7 +2117,7 @@ class DoskaToolbar extends HTMLElement {
         } else if (button.dataset.noteElement !== undefined) {
             const note = this.notes.find((item) => item.id === this.noteId);
             if (note) {
-                this.jumpToElement(note, Number(button.dataset.noteElement));
+                this.openNoteElement(note, Number(button.dataset.noteElement));
             }
         }
     }
@@ -2196,7 +2407,7 @@ class DoskaToolbar extends HTMLElement {
         if (!el) {
             return;
         }
-        this.addChip(elementInfo(el));
+        this.addChip(elementInfo(el, pageSnapshot(this.config, this.mode)));
         this.closeDepth();
     }
 
@@ -2254,19 +2465,25 @@ class DoskaToolbar extends HTMLElement {
         if (this.depthOpen && this.depth && event.target instanceof Element && this.depth.contains(event.target)) {
             return;
         }
-        event.preventDefault();
-        event.stopPropagation();
         const el = event.target instanceof Element ? event.target : event.target.parentElement;
         if (!el) {
             return;
         }
         if ((event.metaKey || event.ctrlKey) && this.openEditorFor(el)) {
+            event.preventDefault();
+            event.stopPropagation();
             return;
         }
-        this.addChip(elementInfo(el));
+        if (navigationLink(el)) {
+            this.saveDraft();
+            return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        this.addChip(elementInfo(el, pageSnapshot(this.config, this.mode)));
     }
 
-    addChip(info) {
+    addChip(info, restoring = false) {
         const chip = document.createElement("button");
         chip.type = "button";
         chip.className = "chip";
@@ -2274,7 +2491,7 @@ class DoskaToolbar extends HTMLElement {
         chip.dataset.chip = "1";
         chip._info = info;
         const label = document.createElement("span");
-        label.textContent = componentLabel(info.stack) || info.tagName;
+        label.textContent = chipLabel(info);
         const remove = document.createElement("span");
         remove.textContent = "×";
         remove.setAttribute("aria-hidden", "true");
@@ -2285,14 +2502,20 @@ class DoskaToolbar extends HTMLElement {
             chip.remove();
             this.syncPlaceholder();
             this.noteChanged();
+            this.saveDraft();
         });
         this.chips.push(info);
+        if (restoring) {
+            this.editor.append(chip);
+            return;
+        }
         const space = document.createTextNode(" ");
         this.editor.append(chip, space);
         this.syncPlaceholder();
         this.noteChanged();
         this.editor.focus({ preventScroll: true });
         this.placeCaretAfter(space);
+        this.saveDraft();
     }
 
     placeCaretAfter(node) {
@@ -2316,6 +2539,120 @@ class DoskaToolbar extends HTMLElement {
     syncPlaceholder() {
         const empty = this.editor.textContent.trim() === "" && this.editor.querySelector("[data-chip]") === null;
         this.placeholder.style.display = empty ? "block" : "none";
+    }
+
+    saveDraft() {
+        if (!this.editor) {
+            return;
+        }
+        writeDraft(editorParts(this.editor.childNodes), this.tool === "inspect");
+    }
+
+    editorHasDraft() {
+        return editorParts(this.editor.childNodes).some((part) => {
+            if (part.type === "chip") {
+                return true;
+            }
+            return part.type === "text" && part.text.trim() !== "";
+        });
+    }
+
+    restoreDraft(keepClosed) {
+        if (!this.editor || this.editorHasDraft()) {
+            return;
+        }
+        const draft = readDraft();
+        if (!draft) {
+            return;
+        }
+        this.editor.replaceChildren();
+        this.chips = [];
+        let last = null;
+        for (const part of draft.parts) {
+            if (!part || typeof part !== "object") {
+                continue;
+            }
+            if (part.type === "text") {
+                last = document.createTextNode(part.text || "");
+                this.editor.append(last);
+            } else if (part.type === "chip" && part.info && typeof part.info === "object") {
+                this.addChip(part.info, true);
+                last = this.editor.lastChild;
+            }
+        }
+        this.refreshChipLabels();
+        this.syncPlaceholder();
+        if (!keepClosed && draft.open) {
+            this.setTool("inspect");
+            if (last) {
+                this.placeCaretAfter(last);
+            }
+            return;
+        }
+        this.saveDraft();
+    }
+
+    refreshChipLabels() {
+        if (!this.editor) {
+            return;
+        }
+        for (const chip of this.editor.querySelectorAll("[data-chip]")) {
+            const label = chip.querySelector("span");
+            if (label && chip._info) {
+                label.textContent = chipLabel(chip._info);
+            }
+        }
+    }
+
+    refreshPageConfig() {
+        const node = document.getElementById("doska-page");
+        if (node) {
+            try {
+                const page = JSON.parse(node.textContent || "");
+                if (page && typeof page === "object") {
+                    if (Object.prototype.hasOwnProperty.call(page, "controller")) {
+                        this.config.controller = page.controller || null;
+                    }
+                    if (Object.prototype.hasOwnProperty.call(page, "source")) {
+                        this.config.source = page.source || null;
+                    }
+                    if (Object.prototype.hasOwnProperty.call(page, "route")) {
+                        this.config.route = page.route || null;
+                    }
+                }
+            } catch {
+                // Ignore a broken page marker.
+            }
+        }
+        this.refreshChipLabels();
+    }
+
+    takeJump() {
+        let id = null;
+        let index = 0;
+        try {
+            id = sessionStorage.getItem("doska.jump");
+            const storedIndex = sessionStorage.getItem("doska.jumpIndex");
+            if (id || storedIndex) {
+                sessionStorage.removeItem("doska.jump");
+                sessionStorage.removeItem("doska.jumpIndex");
+            }
+            if (storedIndex && /^\d+$/.test(storedIndex)) {
+                index = Number(storedIndex);
+            }
+        } catch {
+            id = null;
+        }
+        return { id, index };
+    }
+
+    rememberJump(id, index) {
+        try {
+            sessionStorage.setItem("doska.jump", id);
+            sessionStorage.setItem("doska.jumpIndex", String(index));
+        } catch {
+            // The next page opens the list without a selected note.
+        }
     }
 
     discard() {
@@ -2548,11 +2885,13 @@ class DoskaToolbar extends HTMLElement {
         const next = (this.notesError ? "error:" : "ok:") + JSON.stringify(this.notes);
         const jump = this.pendingJump && this.notes.find((item) => item.id === this.pendingJump);
         if (jump) {
+            const index = this.pendingJumpIndex || 0;
             this.pendingJump = null;
+            this.pendingJumpIndex = 0;
             this.noteId = jump.id;
             this.notesJson = next;
             this.renderNotes();
-            this.jumpToElement(jump, 0);
+            this.jumpToElement(jump, index);
             return;
         }
         if (next === this.notesJson) {
@@ -2715,7 +3054,8 @@ class DoskaToolbar extends HTMLElement {
             button.dataset.status = note.status || "pending";
             const tag = element.tag || element.tagName || "";
             const where = element.location || [tag, element.selector || ""].filter(Boolean).join(" ");
-            button.textContent = where || "element";
+            const path = element.url && !samePage(element.url) ? notePath(element.url) : "";
+            button.textContent = path ? (where || "element") + " · " + path : (where || "element");
             list.append(button);
         });
         for (const reply of note.replies || []) {
@@ -2758,11 +3098,7 @@ class DoskaToolbar extends HTMLElement {
             return;
         }
         if (note.url && !samePage(note.url)) {
-            try {
-                sessionStorage.setItem("doska.jump", id);
-            } catch {
-                // The next page opens the list without a selected note.
-            }
+            this.rememberJump(note.id, 0);
             location.href = note.url;
             return;
         }
@@ -2979,6 +3315,20 @@ class DoskaToolbar extends HTMLElement {
                 actions.replaceChildren(message);
             }
         }
+    }
+
+    openNoteElement(note, index) {
+        const element = (note.elements || [])[index];
+        if (!element) {
+            return;
+        }
+        if (element.url && !samePage(element.url)) {
+            this.rememberJump(note.id, index);
+            location.href = element.url;
+            return;
+        }
+        this.noteId = note.id;
+        this.jumpToElement(note, index);
     }
 
     jumpToElement(note, index) {
