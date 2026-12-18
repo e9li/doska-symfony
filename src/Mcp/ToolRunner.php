@@ -37,8 +37,9 @@ final class ToolRunner
                 'description' => 'List open Doska notes (pending or acknowledged), oldest first. '
                     .'Resolved and dismissed notes are omitted. Each note has the person\'s text, the page URL, '
                     .'the controller and route, and one entry per pinned element: tag, selector, '
-                    .'data-doska-loc file and line, component stack, Stimulus, Live Component, Turbo frame, '
-                    .'and visible text.',
+                    .'file and line, component stack, Stimulus, Live Component, Turbo frame, and visible text. '
+                    .'For Twig components, file and line identify the call site; templateFile and templateLine '
+                    .'identify the tag in the component template. On Kirby, use each element\'s mode when present.',
                 'inputSchema' => [
                     'type' => 'object',
                     'properties' => new \stdClass(),

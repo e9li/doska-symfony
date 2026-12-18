@@ -29,7 +29,10 @@ final class NotePayload
             throw new \InvalidArgumentException('Expected a JSON object.');
         }
 
-        $text = self::clip($body['text'] ?? '', 8000);
+        $text = self::clip($body['text'] ?? '', 8001);
+        if (mb_strlen($text) > 8000) {
+            throw new \InvalidArgumentException('Notes allow at most 8,000 characters.');
+        }
         $elements = self::elements($body['elements'] ?? []);
         if ('' === $text && [] === $elements) {
             throw new \InvalidArgumentException('Write a note or pin an element.');
@@ -57,8 +60,11 @@ final class NotePayload
 
         $elements = [];
         foreach ($value as $element) {
-            if (count($elements) >= 20 || !is_array($element)) {
+            if (!is_array($element)) {
                 continue;
+            }
+            if (count($elements) >= 20) {
+                throw new \InvalidArgumentException('Notes allow at most 20 elements.');
             }
 
             $file = self::nullable($element['file'] ?? null, 500);
@@ -74,6 +80,8 @@ final class NotePayload
                 'location' => $location,
                 'file' => $file,
                 'line' => $line,
+                'templateFile' => self::nullable($element['templateFile'] ?? null, 500),
+                'templateLine' => self::line($element['templateLine'] ?? null),
                 'url' => self::nullable($element['url'] ?? null, 2000),
                 'route' => self::nullable($element['route'] ?? null, 200),
                 'controller' => self::nullable($element['controller'] ?? null, 500),

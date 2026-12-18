@@ -17,6 +17,9 @@ use Twig\Loader\LoaderInterface;
  */
 final class SourceMapRuntime
 {
+    /** @internal Scoped by RawOutputNode in compiled templates. */
+    public int $rawDepth = 0;
+
     /** @var array<string, string>|null template name => "path:line" */
     private ?array $classByTemplate = null;
 
@@ -32,7 +35,7 @@ final class SourceMapRuntime
 
     public function openTemplate(string $name): string
     {
-        if (!$this->maps($name)) {
+        if ($this->rawDepth || !$this->maps($name)) {
             return '';
         }
 
@@ -44,7 +47,7 @@ final class SourceMapRuntime
 
     public function closeTemplate(string $name): string
     {
-        if (!$this->maps($name)) {
+        if ($this->rawDepth || !$this->maps($name)) {
             return '';
         }
 

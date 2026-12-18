@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Doska\Twig;
 
 /**
- * Comment grammar the toolbar walks. Keep this in lockstep with shared/assets/toolbar.js.
+ * Comment grammar the toolbar walks. Keep this in lockstep with shared/toolbar/source.js.
  *
  * Open:  <!-- <Name> path:line (app|vendor|external) | optional extra -->
  * Close: <!-- </Name> -->

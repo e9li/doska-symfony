@@ -271,31 +271,42 @@ final class NoteStore
             throw new \RuntimeException('Cannot create the Doska note directory.');
         }
 
-        $handle = fopen($path, 'c+');
+        // The data file is replaced atomically; lock a stable inode instead.
+        $handle = fopen($path.'.lock', 'c');
         if (false === $handle) {
             throw new \RuntimeException('Cannot open the Doska note file.');
         }
 
         try {
-            if (!flock($handle, LOCK_EX)) {
+            if (!flock($handle, $write ? LOCK_EX : LOCK_SH)) {
                 throw new \RuntimeException('Cannot lock the Doska note file.');
             }
 
-            $raw = stream_get_contents($handle);
-            $notes = $this->decode(is_string($raw) ? $raw : '');
-            [$notes, $result] = $fn($notes);
+            $raw = is_file($path) ? file_get_contents($path) : '';
+            if (false === $raw) {
+                throw new \RuntimeException('Cannot read the Doska note file.');
+            }
+            $previous = $this->decode($raw);
+            [$notes, $result] = $fn($previous ?? []);
             if ($write) {
                 $json = json_encode(
                     ['notes' => array_values($notes)],
                     JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR,
                 );
-                rewind($handle);
-                ftruncate($handle, 0);
-                rewind($handle);
-                if (false === fwrite($handle, $json."\n")) {
-                    throw new \RuntimeException('Cannot write the Doska note file.');
+                if (null === $previous && !copy($path, $path.'.corrupt-'.bin2hex(random_bytes(6)))) {
+                    throw new \RuntimeException('Cannot preserve the damaged Doska note file.');
                 }
-                fflush($handle);
+                $tmp = $path.'.tmp';
+                try {
+                    $json .= "\n";
+                    if (strlen($json) !== file_put_contents($tmp, $json) || !rename($tmp, $path)) {
+                        throw new \RuntimeException('Cannot write the Doska note file.');
+                    }
+                } finally {
+                    if (is_file($tmp)) {
+                        unlink($tmp);
+                    }
+                }
             }
 
             return $result;
@@ -306,9 +317,9 @@ final class NoteStore
     }
 
     /**
-     * @return list<array<string, mixed>>
+     * @return list<array<string, mixed>>|null Null marks a damaged file.
      */
-    private function decode(string $raw): array
+    private function decode(string $raw): ?array
     {
         if ('' === trim($raw)) {
             return [];
@@ -317,11 +328,11 @@ final class NoteStore
         try {
             $decoded = json_decode($raw, true, 64, JSON_THROW_ON_ERROR);
         } catch (\JsonException) {
-            return [];
+            return null;
         }
 
         if (!is_array($decoded) || !isset($decoded['notes']) || !is_array($decoded['notes'])) {
-            return [];
+            return null;
         }
 
         $notes = [];

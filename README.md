@@ -32,7 +32,14 @@ Clear the cache once so Twig recompiles with the source map:
 php bin/console cache:clear
 ```
 
-Changing pages keeps one prompt. A link click follows the link. Alt+Shift+I starts or stops Inspect. Command-click on a Twig component opens the template that uses it. Option-click, or Template in the element list, opens the component template. The prompt names the usage template, the arguments on the call, and then the component template.
+## Using the toolbar
+
+Choose **Inspect** (Alt+Shift+I), select an element, describe the change, and click **Copy prompt**. Paste the prompt into your coding assistant. Copy uses only the clipboard. The package includes the bundled script, so your app needs no JavaScript build step.
+
+- **Selecting:** Follow links to collect elements from other pages in the same tab. The draft keeps line breaks and the page each selection came from. Right-click to select a link or parent element from the list.
+- **Dialogs, popovers, and menus:** Open the overlay first, then click **Inspect**. For a hover menu, press Alt+Shift+I without moving the pointer. Select elements, click the prompt to type, and press Escape to return focus to the previous control.
+- **Twig components:** The prompt includes the call site, arguments, and exact template line. Choose an editor under **Position**. Command-click (Ctrl-click) opens the template that uses the component. Option-click (Alt-click) or **Template** in the element list opens the component template.
+- **Optional notes:** **Add** saves a note to `var/doska/notes.json` for a connected agent. **Notes** shows replies and numbered element references. If a draft exceeds 20 elements or 8,000 characters including reference markers, use **Copy prompt** to keep the whole draft.
 
 See the [canonical Doska README](https://git.e9li.com/e9li/doska) for the prompt contents, configuration, accessibility checks, notes panel, and agent setup. Development happens in that monorepo; this package repository is generated and is read-only.
 

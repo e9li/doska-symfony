@@ -11,6 +11,8 @@ final class Files
 {
     public static function toolbar(): string
     {
-        return dirname(__DIR__, 2).'/assets/toolbar.js';
+        $root = dirname(__DIR__, 2);
+
+        return is_file($root.'/assets/toolbar.js') ? $root.'/assets/toolbar.js' : dirname($root).'/build/toolbar.js';
     }
 }

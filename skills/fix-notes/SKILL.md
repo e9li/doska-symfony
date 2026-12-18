@@ -48,13 +48,19 @@ The README section "Connect your agent" has the project-scoped files as well (`.
 
 1. Call `doska_get_pending`. It returns pending and acknowledged notes, oldest first. Resolved and dismissed notes are omitted.
 2. If the list is empty, say so and stop. Do not poll forever.
-3. Call `doska_acknowledge` with the note id before editing.
-4. Open each element's `file` and `line`. `location` is that same `file:line`. On a Twig component, `file` and `line` are the template that uses the component. The component template and its class stay on the element's stack. Arguments written on the call, such as `variant="primary"`, are the caller's `arguments` string. An element can also name its own `url` when the note covers more than one page. The path is relative to the project when the frame scope is `app` or `vendor`. `external` is an absolute path. On Symfony that is the template file (`templates/...`, or a bundle file under `vendor/...`), not the Twig name. On Kirby it is `site/...` for PHP and `content/...` for a content file. Do not search the project for the element when `file` and `line` are present.
+3. If the note is pending, call `doska_acknowledge` with its id before editing. If it is already acknowledged, continue with the next step.
+4. Match `[selected_element](reference#0)` to `elements[0]`, and so on. Each element can have its own `url`. Open the recorded source location directly; see below.
 5. Make the smallest change that matches the note. Follow the surrounding code.
 6. Call `doska_resolve` with a one-line `summary` of what changed.
 7. Take the next note.
 
 A pending note cannot be resolved. A resolved or dismissed note cannot change again.
+
+## Source locations
+
+`location` combines `file` and `line`. Paths with scope `app` or `vendor` are relative to the project; `external` paths are absolute. Symfony records the path on disk, such as `templates/...` or a bundle file under `vendor/...`.
+
+For a Twig component, `file` and `line` identify the call site. Check the caller's `arguments` in the stack for values such as `variant="primary"`. For a change to the component itself, `templateFile` and `templateLine` identify the exact tag inside its template. Older notes may only have the component frame in `stack`. The PHP class location, when available, is in that frame's `extra`.
 
 ## When not to resolve
 
@@ -66,4 +72,4 @@ A pending note cannot be resolved. A resolved or dismissed note cannot change ag
 
 ## Kirby
 
-The toolbar toggle sets `mode` before Add. `content` means edit the content file and field named in the element stack (`content`, `field`, `block`, `type`). Leave the PHP alone. `dev` means edit the PHP snippet or template. Leave the content file alone. A note with no `mode` is a Symfony note. The endpoint is still `POST /_doska/mcp` on that site. PHP snippets have no tag line. `line` is the snippet start, and `caller` is the include.
+Use each element's `mode` at selection time, falling back to the note's `mode`. A single note can mix modes. For `content`, edit the file under `content/` and the field named in the element stack (`content`, `field`, `block`, `type`). Leave the PHP alone. For `dev`, edit the PHP snippet or template under `site/`. Leave the content file alone. PHP snippets have no tag line: `line` is the snippet start, and `caller` is the include.
