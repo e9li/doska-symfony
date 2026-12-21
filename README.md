@@ -1,4 +1,4 @@
-<img src="assets/icon.svg" alt="Doska logo" width="84" height="75">
+<img src="assets/icon.svg" alt="Doska logo" width="75" height="75">
 
 # Doska for Symfony
 
