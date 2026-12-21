@@ -6,5 +6,5 @@ namespace Doska\Shared;
 
 final class Version
 {
-    public const VERSION = '0.3.15';
+    public const VERSION = '0.4.0';
 }

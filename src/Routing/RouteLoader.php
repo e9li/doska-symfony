@@ -31,11 +31,6 @@ final class RouteLoader
             '_stateless' => true,
         ], methods: ['GET', 'HEAD']));
 
-        $routes->add('_doska_config', new Route('/_doska/config', [
-            '_controller' => ToolbarController::class.'::config',
-            '_stateless' => true,
-        ], methods: ['GET', 'HEAD']));
-
         $routes->add('_doska_notes', new Route('/_doska/notes', [
             '_controller' => NoteController::class.'::create',
             '_stateless' => true,

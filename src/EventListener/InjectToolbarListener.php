@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Doska\EventListener;
 
 use Doska\Http\ControllerLocation;
+use Doska\Http\Loopback;
+use Doska\Http\Meta;
 use Doska\Shared\Html;
 use Doska\Twig\Comments;
 use Symfony\Component\HttpFoundation\Request;
@@ -23,6 +25,7 @@ use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 final class InjectToolbarListener
 {
     /**
+     * @param list<string> $allowedHosts
      * @param list<string> $excludePaths
      * @param array{top: int|null, right: int|null, bottom: int|null, left: int|null} $position
      */
@@ -31,6 +34,7 @@ final class InjectToolbarListener
         private readonly bool $enabled,
         private readonly string $projectDir,
         private readonly bool $allowRemoteAccess,
+        private readonly array $allowedHosts,
         private readonly array $excludePaths,
         private readonly array $position,
         private readonly string $dock = 'bottom',
@@ -73,11 +77,8 @@ final class InjectToolbarListener
 
     private function isLocal(Request $request): bool
     {
-        if ($this->allowRemoteAccess) {
-            return true;
-        }
-
-        return in_array($request->server->get('REMOTE_ADDR'), ['127.0.0.1', '::1'], true);
+        return Loopback::allows($request, $this->allowRemoteAccess)
+            && Meta::of($request, $this->allowedHosts)->hostAllowed();
     }
 
     private function isExcluded(Request $request): bool

@@ -41,6 +41,11 @@ final class DoskaBundle extends AbstractBundle
                     ->defaultFalse()
                     ->info('Serve the toolbar and source comments to non-loopback clients. Leave this off.')
                 ->end()
+                ->arrayNode('allowed_hosts')
+                    ->scalarPrototype()->end()
+                    ->defaultValue([])
+                    ->info('When set, Doska answers only for these hosts and their subdomains. Leave empty to allow any host.')
+                ->end()
                 ->arrayNode('exclude_paths')
                     ->scalarPrototype()->end()
                     ->defaultValue(['/_profiler', '/_wdt', '/_error', '/_fragment', '/_doska'])
@@ -53,7 +58,7 @@ final class DoskaBundle extends AbstractBundle
                 ->enumNode('editor')
                     ->values(['none', 'cursor', 'vscode', 'phpstorm', 'zed'])
                     ->defaultValue('none')
-                    ->info('Editor opened by Command-click and Open in the element list. none leaves the file in the prompt only. Position in the toolbar can override this for the current browser.')
+                    ->info('Editor opened by Command-click and Open in the element list. none leaves the file in the prompt only. The settings panel in the toolbar can override this for the current browser.')
                 ->end()
                 ->arrayNode('position')
                     ->addDefaultsIfNotSet()
@@ -84,6 +89,7 @@ final class DoskaBundle extends AbstractBundle
                 ->arg('$enabled', $enabled)
                 ->arg('$projectDir', $projectDir)
                 ->arg('$allowRemoteAccess', $config['allow_remote_access'])
+                ->arg('$allowedHosts', $config['allowed_hosts'])
                 ->arg('$excludePaths', $config['exclude_paths'])
                 ->arg('$position', $config['position'])
                 ->arg('$dock', $config['dock'])
@@ -100,7 +106,6 @@ final class DoskaBundle extends AbstractBundle
 
         $container->services()
             ->set(ToolbarController::class)
-                ->arg('$projectDir', $projectDir)
                 ->tag('controller.service_arguments');
 
         $container->services()
@@ -115,12 +120,14 @@ final class DoskaBundle extends AbstractBundle
             ->set(NoteController::class)
                 ->arg('$notes', new Reference(NoteStore::class))
                 ->arg('$allowRemoteAccess', $config['allow_remote_access'])
+                ->arg('$allowedHosts', $config['allowed_hosts'])
                 ->tag('controller.service_arguments');
 
         $container->services()
             ->set(McpController::class)
                 ->arg('$tools', new Reference(ToolRunner::class))
                 ->arg('$allowRemoteAccess', $config['allow_remote_access'])
+                ->arg('$allowedHosts', $config['allowed_hosts'])
                 ->tag('controller.service_arguments');
 
         $runtime = $container->services()

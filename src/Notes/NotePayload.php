@@ -40,7 +40,7 @@ final class NotePayload
 
         return [
             'text' => $text,
-            'url' => self::nullable($body['url'] ?? null, 2000),
+            'url' => self::url($body['url'] ?? null),
             'controller' => self::nullable($body['controller'] ?? null, 500),
             'source' => self::nullable($body['source'] ?? null, 500),
             'route' => self::nullable($body['route'] ?? null, 200),
@@ -82,7 +82,7 @@ final class NotePayload
                 'line' => $line,
                 'templateFile' => self::nullable($element['templateFile'] ?? null, 500),
                 'templateLine' => self::line($element['templateLine'] ?? null),
-                'url' => self::nullable($element['url'] ?? null, 2000),
+                'url' => self::url($element['url'] ?? null),
                 'route' => self::nullable($element['route'] ?? null, 200),
                 'controller' => self::nullable($element['controller'] ?? null, 500),
                 'source' => self::nullable($element['source'] ?? null, 500),
@@ -253,6 +253,28 @@ final class NotePayload
     private static function mode(mixed $value): ?string
     {
         return $value === 'dev' || $value === 'content' ? $value : null;
+    }
+
+    /**
+     * The toolbar navigates to a note's page. Only an http or https address
+     * with a host may be stored, so a javascript: or data: URL cannot reach
+     * that navigation.
+     */
+    private static function url(mixed $value): ?string
+    {
+        $url = self::nullable($value, 2000);
+        if (null === $url || false === filter_var($url, FILTER_VALIDATE_URL)) {
+            return null;
+        }
+
+        $parts = parse_url($url);
+        if (!is_array($parts) || !isset($parts['scheme'], $parts['host']) || isset($parts['user']) || isset($parts['pass'])) {
+            return null;
+        }
+
+        $scheme = strtolower($parts['scheme']);
+
+        return 'http' === $scheme || 'https' === $scheme ? $url : null;
     }
 
     private static function nullable(mixed $value, int $max): ?string

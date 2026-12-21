@@ -6,19 +6,14 @@ namespace Doska\Controller;
 
 use Doska\Shared\Files;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
-use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
- * Serves the toolbar script and a tiny config document. Both are debug-only
- * because the route loader omits them when the kernel is not in debug.
+ * Serves the toolbar script. It is debug-only because the route loader omits
+ * the route when the kernel is not in debug.
  */
 final class ToolbarController
 {
-    public function __construct(private readonly string $projectDir)
-    {
-    }
-
     public function script(Request $request): BinaryFileResponse
     {
         $path = Files::toolbar();
@@ -31,12 +26,5 @@ final class ToolbarController
         $response->isNotModified($request);
 
         return $response;
-    }
-
-    public function config(): JsonResponse
-    {
-        return new JsonResponse([
-            'root' => $this->projectDir,
-        ]);
     }
 }

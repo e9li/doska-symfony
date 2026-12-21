@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Doska\Controller;
 
 use Doska\Http\Loopback;
-use Doska\Notes\NoteException;
-use Doska\Notes\NotePayload;
+use Doska\Http\Meta;
+use Doska\Notes\NoteEndpoint;
 use Doska\Notes\NoteStore;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -20,62 +20,37 @@ final class NoteController
     public function __construct(
         private readonly NoteStore $notes,
         private readonly bool $allowRemoteAccess,
+        /** @var list<string> */
+        private readonly array $allowedHosts = [],
     ) {
     }
 
-    public function index(Request $request): JsonResponse
+    public function index(Request $request): Response
     {
-        if (!Loopback::allows($request, $this->allowRemoteAccess)) {
-            return new JsonResponse(['error' => 'Doska answers only on loopback.'], 403);
-        }
-
-        return new JsonResponse(['notes' => $this->notes->all()]);
+        return $this->handle($request);
     }
 
     public function delete(Request $request, string $id): Response
     {
-        if (!Loopback::allows($request, $this->allowRemoteAccess)) {
-            return new JsonResponse(['error' => 'Doska answers only on loopback.'], 403);
-        }
-
-        try {
-            $this->notes->delete($id);
-        } catch (NoteException $exception) {
-            return new JsonResponse(['error' => $exception->getMessage()], 404);
-        }
-
-        return new Response('', Response::HTTP_NO_CONTENT);
+        return $this->handle($request, $id);
     }
 
-    public function create(Request $request): JsonResponse
+    public function create(Request $request): Response
+    {
+        return $this->handle($request);
+    }
+
+    private function handle(Request $request, ?string $id = null): Response
     {
         if (!Loopback::allows($request, $this->allowRemoteAccess)) {
             return new JsonResponse(['error' => 'Doska answers only on loopback.'], 403);
         }
 
-        if (strlen($request->getContent()) > 100_000) {
-            return new JsonResponse(['error' => 'Note is too large.'], 413);
+        $result = NoteEndpoint::handle($this->notes, Meta::of($request, $this->allowedHosts), $id);
+        if (null === $result['body']) {
+            return new Response('', $result['status']);
         }
 
-        try {
-            $body = json_decode($request->getContent(), true, 32, JSON_THROW_ON_ERROR);
-        } catch (\JsonException) {
-            return new JsonResponse(['error' => 'Expected a JSON object.'], 400);
-        }
-
-        if (!is_array($body)) {
-            return new JsonResponse(['error' => 'Expected a JSON object.'], 400);
-        }
-
-        try {
-            $note = $this->notes->add(NotePayload::fromBody($body));
-        } catch (\InvalidArgumentException $exception) {
-            return new JsonResponse(['error' => $exception->getMessage()], 422);
-        }
-
-        return new JsonResponse([
-            'id' => $note['id'],
-            'status' => $note['status'],
-        ], 201);
+        return new JsonResponse($result['body'], $result['status']);
     }
 }

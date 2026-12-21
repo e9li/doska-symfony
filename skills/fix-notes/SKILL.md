@@ -9,7 +9,7 @@ Doska is a dev-only toolbar. On Symfony the note names the Twig file. On Kirby i
 
 The tools are `doska_get_pending`, `doska_get_note`, `doska_acknowledge`, `doska_resolve`, `doska_dismiss`, and `doska_reply`.
 
-If those tools are not in this session, the app has to be running and the endpoint has to be registered on the machine that serves it. Use the app's own dev origin. There is no separate Doska server. Tools show up after a new session. Say so and stop.
+If those tools are not in this session, the app has to be running and the endpoint has to be registered on the machine that serves it. Use the app's own dev origin. There is no separate Doska server. The endpoint expects `Content-Type: application/json`. Tools show up after a new session. Say so and stop.
 
 Claude Code:
 
